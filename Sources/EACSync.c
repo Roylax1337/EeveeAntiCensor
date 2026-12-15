@@ -45,19 +45,13 @@ bool EACReplace(EACSync *s, float *left, float *right, unsigned n) {
         int64_t start = at + offset * Band - Band / 2;
         float best = 0;
         int64_t found = at;
-        for (int64_t j = start; j < start + Band; j += 2) {
+        for (int64_t j = start; j < start + Band; ++j) {
             if (j < 0 || j > s->length - n) continue;
             float v = score(s, j, indices, input, energy, &gain);
             if (v > best) { best = v; found = j; }
         }
-        if (best < .78f) return false;
+        if (best < .91f) return false;
         at = found;
-        for (int d = -1; d <= 1; d += 2) {
-            int64_t j = found + d;
-            if (j < 0 || j > s->length - n) continue;
-            float v = score(s, j, indices, input, energy, &gain);
-            if (v > best) { best = v; at = j; }
-        }
     }
     if (at > s->length - n) { s->hits = 0; return false; }
     float confidence = score(s, at, indices, input, energy, &gain);

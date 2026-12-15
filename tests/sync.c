@@ -21,8 +21,8 @@ int main(void) {
         seed = 1664525u * seed + 1013904223u;
         pcm[i] = (int16_t)(seed >> 16);
     }
-    for (int delay = -24000; delay <= 24000; delay += 2000) {
-        EACSync s = {.pcm=pcm, .length=Frames, .cursor=25000+delay, .rate=48000};
+    for (int delay = -24000; delay <= 24000; delay += 1000) {
+        EACSync s = {.pcm=pcm, .length=Frames, .cursor=25000+delay+(delay%2000 != 0), .rate=48000};
         int at = 25000;
         for (int j = 0; j < 52; ++j, at += N) {
             fill(at);
@@ -50,5 +50,5 @@ int main(void) {
     assert(!EACReplace(&s, left, right, N));
     assert(!s.hits);
     assert(!EACReplace(&s, NULL, right, N));
-    puts("25 offsets, bounded silence, unrelated audio and end checks passed");
+    puts("49 offsets, bounded silence, unrelated audio and end checks passed");
 }

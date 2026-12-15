@@ -38,20 +38,27 @@ static void install(NSData *pcm, unsigned rate, double seconds, unsigned tag) {
 
 static id field(id obj, NSString *key) {
     @try {
-        if ([obj isKindOfClass:NSDictionary.class]) return obj[key];
-        if ([obj respondsToSelector:NSSelectorFromString(key)]) return [obj valueForKey:key];
+        id value = nil;
+        if ([obj isKindOfClass:NSDictionary.class]) value = obj[key];
+        else if ([obj respondsToSelector:NSSelectorFromString(key)]) value = [obj valueForKey:key];
+        if (value != NSNull.null) return value;
     } @catch (NSException *exception) {}
     return nil;
 }
 
+static NSNumber *number(id obj, NSString *key) {
+    id value = field(obj, key);
+    return [value isKindOfClass:NSNumber.class] ? value : nil;
+}
+
 static NSString *trackID(id obj) {
-    if ([field(obj, @"isAd") boolValue] || [field(obj, @"isPodcast") boolValue]) return nil;
+    if ([number(obj, @"isAd") boolValue] || [number(obj, @"isPodcast") boolValue]) return nil;
     id uri = field(obj, @"URI") ?: field(obj, @"uri");
     if ([uri isKindOfClass:NSURL.class]) uri = [uri absoluteString];
     if (![uri isKindOfClass:NSString.class] || [uri length] != 36 ||
         ![uri hasPrefix:@"spotify:track:"]) return nil;
     NSString *key = [uri substringFromIndex:14];
-    return [key rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet.invertedSet].location == NSNotFound ? key : nil;
+    return [key rangeOfString:@"^[A-Za-z0-9]{22}$" options:NSRegularExpressionSearch].location == 0 ? key : nil;
 }
 
 static NSData *decode(NSURL *url, unsigned rate) {
@@ -141,9 +148,16 @@ static void prepare(NSString *key) {
     }
 }
 
-static NSArray *rows(NSURL *url) {
+static NSArray *rows(NSURL *url, NSString *name) {
+    NSURL *cached = [folder URLByAppendingPathComponent:name];
     NSData *data = url ? [NSData dataWithContentsOfURL:url] : nil;
     id list = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    if ([list isKindOfClass:NSArray.class] && [list count]) {
+        [data writeToURL:cached atomically:YES];
+        return list;
+    }
+    data = [NSData dataWithContentsOfURL:cached];
+    list = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
     return [list isKindOfClass:NSArray.class] ? list : @[];
 }
 
@@ -151,7 +165,7 @@ static void loadCatalog(void) {
     NSString *base = @"https://raw.githubusercontent.com/Kochan29k/spotify-anticensor-addons/refs/heads/main/data/";
     request([NSURL URLWithString:[base stringByAppendingString:@"merged.json"]], 4000000, ^(NSURL *tmp) {
         NSMutableDictionary *links = [NSMutableDictionary dictionary];
-        for (NSDictionary *row in rows(tmp)) {
+        for (NSDictionary *row in rows(tmp, @"merged.json")) {
             if (![row isKindOfClass:NSDictionary.class]) continue;
             NSString *key = row[@"id"], *link = row[@"url"];
             if (!source(key) || ![link isKindOfClass:NSString.class]) continue;
@@ -165,7 +179,7 @@ static void loadCatalog(void) {
         prepare(current);
         prepare(upcoming);
         request([NSURL URLWithString:[base stringByAppendingString:@"spotify-matches.json"]], 1000000, ^(NSURL *file) {
-            for (NSDictionary *row in rows(file)) {
+            for (NSDictionary *row in rows(file, @"spotify-matches.json")) {
                 if (![row isKindOfClass:NSDictionary.class]) continue;
                 NSString *sid = row[@"spotify_id"], *status = row[@"status"];
                 if (![sid isKindOfClass:NSString.class] || sid.length != 22 ||
@@ -207,26 +221,31 @@ static void initialize(void) {
             loadCatalog();
             [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:nil
                 usingBlock:^(NSNotification *note) {
-                    unsigned tag = atomic_fetch_add(&generation, 1) + 1;
-                    atomic_store(&ready, false);
-                    dispatch_async(work, ^{
-                        if (tag != atomic_load(&generation)) return;
-                        activeTag = tag;
-                        updateRate();
-                        prepare(current);
-                    });
+                    // A route change must not discard a queued track change.
+                    // Apply both on the same worker, in observer order.
+                    @synchronized (work) {
+                        unsigned tag = atomic_load(&generation);
+                        atomic_store(&ready, false);
+                        dispatch_async(work, ^{
+                            if (tag != atomic_load(&generation)) return;
+                            install(nil, 0, 0, tag);
+                            updateRate();
+                            if (playing) prepare(current);
+                        });
+                    }
                 }];
         });
     });
 }
 
 void EACObserveState(id state) {
+    if (NSClassFromString(@"EACProbe") || NSClassFromString(@"EACLoadIndicator")) return;
     initialize();
     NSString *key = trackID(field(state, @"track"));
-    NSNumber *pos = field(state, @"position"), *duration = field(state, @"duration");
-    double seconds = pos.doubleValue / (duration.doubleValue > 10000 ? 1000 : 1);
-    NSNumber *speed = field(state, @"playbackSpeed");
-    BOOL play = key && [field(state, @"isPlaying") boolValue] && pos &&
+    NSNumber *pos = number(state, @"position"), *duration = number(state, @"duration");
+    double seconds = pos.doubleValue / (duration.doubleValue > 10000 || pos.doubleValue > 10000 ? 1000 : 1);
+    NSNumber *speed = number(state, @"playbackSpeed");
+    BOOL play = key && [number(state, @"isPlaying") boolValue] && pos &&
                 isfinite(seconds) && seconds >= 0 && seconds < 86400 &&
                 (!speed || speed.doubleValue == 1);
     double now = NSProcessInfo.processInfo.systemUptime;
@@ -252,7 +271,10 @@ void EACObserveState(id state) {
             playing = play;
             anchor = seconds;
             stamp = now;
-            if (!play) install(nil, 0, 0, tag);
+            if (!play) {
+                install(nil, 0, 0, tag);
+                return;
+            }
             updateRate();
             if (!EACReady()) prepare(current);
         });
@@ -260,6 +282,7 @@ void EACObserveState(id state) {
 }
 
 void EACQueueChanged(id queue) {
+    if (NSClassFromString(@"EACProbe") || NSClassFromString(@"EACLoadIndicator")) return;
     initialize();
     id list = [queue isKindOfClass:NSArray.class] ? queue : field(queue, @"nextTracks");
     id item = [list isKindOfClass:NSArray.class] ? [list firstObject] : nil;
