@@ -10,6 +10,8 @@ typedef struct {
     unsigned rate, sweep, hits, weak;
     float gain;
     bool warmStart;
+    const int16_t *next;
+    unsigned nextFrames, revision;
 } EACSync;
 
 bool EACReplace(EACSync *s, float *left, float *right, unsigned frames);

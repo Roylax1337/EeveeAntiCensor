@@ -32,6 +32,7 @@ static atomic_bool sg_engaged;
 static atomic_bool ready;
 static atomic_flag busy = ATOMIC_FLAG_INIT;
 static atomic_uint generation;
+static atomic_uint queueRevision;
 static unsigned installed;
 static EACSync cursor;
 
@@ -81,6 +82,40 @@ static void check(unsigned bytes, bool floating, bool split, unsigned rate) {
     }
 }
 
+static void transition(unsigned rate, unsigned cut, bool stale, bool wrong) {
+    float l[N], r[N], *lanes[] = {l, r};
+    const int16_t *next = pcm + 20*N;
+    ready = true;
+    installed = ++generation;
+    cursor = (EACSync){.pcm=pcm, .length=N+cut, .cursor=N, .rate=rate,
+                       .hits=4, .gain=.5f, .next=next, .nextFrames=2*N,
+                       .revision=++queueRevision};
+    if (stale) ++queueRevision;
+    for (unsigned i = 0; i < N; ++i) {
+        const int16_t *p = i < cut ? pcm + 2*(N+i) : next + 2*(i-cut);
+        float level = i < cut ? .5f : wrong ? -.75f : .75f;
+        l[i] = p[0] * (level / 32768);
+        r[i] = p[1] * (level / 32768);
+    }
+    l[0] += .001f;
+    r[N-1] -= .001f;
+    float first = l[0], last = r[N-1];
+    bool ok = EACRender(lanes, 2, N, rate);
+    if (wrong || stale) {
+        assert(!ok && first == l[0] && last == r[N-1]);
+        return;
+    }
+    assert(ok && cursor.cursor == 2*N);
+    assert(cut && cut < 64 ? first == l[0] : fabsf(first - l[0]) > .0005f);
+    assert(N-cut < 64 ? last == r[N-1] : fabsf(last - r[N-1]) > .0005f);
+    for (unsigned i = 0; i < N; ++i) {
+        l[i] = next[2*(N-cut+i)] / 65536.f;
+        r[i] = next[2*(N-cut+i)+1] / 65536.f;
+    }
+    assert(EACRender(lanes, 2, N, rate));
+    assert(!EACRender(lanes, 2, N, rate)); // preview exhausted
+}
+
 int main(void) {
     uint32_t seed = 37;
     for (unsigned i = 0; i < sizeof pcm / sizeof *pcm; ++i) {
@@ -93,5 +128,10 @@ int main(void) {
         check(4, false, i%2, rate);
         check(4, true, i%2, rate);
     }
-    puts("12 PCM layouts/rates passed, including 1200 muted buffers");
+    for (unsigned rate = 44100; rate <= 48000; rate += 3900) {
+        for (unsigned cut = 0; cut < N; ++cut) transition(rate, cut, false, false);
+        transition(rate, 240, true, false);
+        transition(rate, 240, false, true);
+    }
+    puts("12 PCM layouts/rates, 1200 muted buffers, 960 cuts and queue rejection passed");
 }

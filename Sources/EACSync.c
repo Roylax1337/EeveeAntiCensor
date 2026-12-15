@@ -35,10 +35,59 @@ static bool alignedStart(const int16_t *p, const float *left, const float *right
     return true;
 }
 
+// Until the player confirms the new ID, require fresh stereo evidence in
+// every buffer. Never carry the current track's mute allowance into the next.
+static bool boundary(EACSync *s, float *l, float *r, unsigned n) {
+    unsigned tail = s->cursor < s->length ? (unsigned)(s->length - s->cursor) : 0;
+    unsigned head = n - tail;
+    int64_t offset = tail ? 0 : s->cursor - s->length;
+    if (offset > s->nextFrames || head > s->nextFrames - offset ||
+        (tail >= 64 && !alignedStart(s->pcm + 2*s->cursor, l, r, tail, s->gain))) {
+        s->hits = 0;
+        return false;
+    }
+    const int16_t *p = s->next + 2*offset;
+    float gain = 0;
+    if (head >= 64) {
+        float xy = 0, yy = 0, variation = 0;
+        for (unsigned i = 0; i < head; ++i) {
+            float a = p[2*i] / 32768.f, b = p[2*i+1] / 32768.f;
+            xy += a*l[tail+i] + b*r[tail+i];
+            yy += a*a + b*b;
+            if (i) variation += fabsf(l[tail+i]-l[tail+i-1]) + fabsf(r[tail+i]-r[tail+i-1]);
+        }
+        gain = yy > 1e-5f ? xy / yy : 0;
+        if (!(gain > .05f && gain <= 1.f && variation > .01f &&
+              alignedStart(p, l+tail, r+tail, head, gain))) {
+            s->hits = 0;
+            return false;
+        }
+    }
+    // Validate before writing either side. Leave very short slices untouched.
+    if (tail >= 64) {
+        const int16_t *old = s->pcm + 2*s->cursor;
+        for (unsigned i = 0; i < tail; ++i) {
+            l[i] = old[2*i] * (s->gain / 32768);
+            r[i] = old[2*i+1] * (s->gain / 32768);
+        }
+    }
+    if (head >= 64) {
+        for (unsigned i = 0; i < head; ++i) {
+            l[tail+i] = p[2*i] * (gain / 32768);
+            r[tail+i] = p[2*i+1] * (gain / 32768);
+        }
+    }
+    s->cursor += n;
+    return tail >= 64 || head >= 64;
+}
+
 bool EACReplace(EACSync *s, float *left, float *right, unsigned n) {
     if (!s || !s->pcm || !left || !right || n < 64 || n > 8192 ||
         (s->rate != 44100 && s->rate != 48000) || s->length < n ||
-        s->cursor < 0 || s->cursor > s->length) return false;
+        s->cursor < 0) return false;
+    if (s->cursor > s->length - n && s->hits == 4 && s->next)
+        return boundary(s, left, right, n);
+    if (s->cursor > s->length) return false;
     int64_t at = s->cursor;
     bool fast = s->warmStart && n >= 256 && at < s->rate / 2 && !s->hits;
     s->warmStart = false;

@@ -10,14 +10,17 @@
 static atomic_flag busy = ATOMIC_FLAG_INIT;
 static atomic_bool ready;
 static atomic_uint generation;
+static atomic_uint queueRevision;
+static unsigned upcomingRevision;
 static unsigned installed;
-static NSData *owner;
+static NSData *owner, *preview;
 static EACSync cursor;
 
 bool EACReady(void) { return atomic_load(&ready); }
 
 bool EACRender(float **lanes, unsigned channels, unsigned frames, double rate) {
     if (!EACReady() || channels != 2 || atomic_flag_test_and_set(&busy)) return false;
+    if (cursor.revision != atomic_load(&queueRevision)) cursor.next = NULL;
     bool ok = installed == atomic_load(&generation) && rate == cursor.rate &&
               EACReplace(&cursor, lanes[0], lanes[1], frames);
     atomic_flag_clear(&busy);
@@ -29,11 +32,26 @@ static void install(NSData *pcm, unsigned rate, double seconds, unsigned tag, bo
     atomic_store(&ready, false);
     while (atomic_flag_test_and_set(&busy)) [NSThread sleepForTimeInterval:.001];
     owner = pcm;
+    preview = nil;
     cursor = (EACSync){.pcm = owner.bytes, .length = owner.length / 4,
                        .cursor = llround(seconds * rate), .rate = rate, .warmStart = warm};
     installed = tag;
     atomic_flag_clear(&busy);
     atomic_store(&ready, pcm != nil && tag == atomic_load(&generation));
+}
+
+static void stagePreview(NSData *pcm, unsigned rate, unsigned tag, unsigned revision) {
+    // Keep at most 250 ms alive independently of NSCache eviction.
+    NSData *prefix = [pcm subdataWithRange:NSMakeRange(0, MIN(pcm.length, rate))];
+    while (atomic_flag_test_and_set(&busy)) [NSThread sleepForTimeInterval:.001];
+    if (tag == installed && tag == atomic_load(&generation) && rate == cursor.rate &&
+        revision == atomic_load(&queueRevision) && cursor.cursor < cursor.length) {
+        preview = prefix;
+        cursor.next = preview.bytes;
+        cursor.nextFrames = (unsigned)(preview.length / 4);
+        cursor.revision = revision;
+    }
+    atomic_flag_clear(&busy);
 }
 
 static id field(id obj, NSString *key) {
@@ -143,7 +161,9 @@ static void prepare(NSString *key) {
         if (!pcm) return;
         [decoded setObject:pcm forKey:cacheKey cost:pcm.length];
     }
-    if (isCurrent && !EACReady() && activeTag == atomic_load(&generation)) {
+    if (!isCurrent && EACReady()) {
+        stagePreview(pcm, sampleRate, activeTag, upcomingRevision);
+    } else if (isCurrent && !EACReady() && activeTag == atomic_load(&generation)) {
         double seconds = anchor + MAX(0, NSProcessInfo.processInfo.systemUptime - stamp);
         install(pcm, sampleRate, seconds, activeTag, warm);
         // A queue update may have arrived while this track was downloading.
@@ -288,10 +308,13 @@ void EACObserveState(id state) {
 void EACQueueChanged(id queue) {
     if (NSClassFromString(@"EACProbe") || NSClassFromString(@"EACLoadIndicator")) return;
     initialize();
+    unsigned revision = atomic_fetch_add(&queueRevision, 1) + 1;
     id list = [queue isKindOfClass:NSArray.class] ? queue : field(queue, @"nextTracks");
     id item = [list isKindOfClass:NSArray.class] ? [list firstObject] : nil;
     NSString *key = trackID(field(item, @"track") ?: item);
     dispatch_async(work, ^{
+        if (revision != atomic_load(&queueRevision)) return;
+        upcomingRevision = revision;
         upcoming = key;
         if (![current isEqual:key]) prepare(key);
     });
