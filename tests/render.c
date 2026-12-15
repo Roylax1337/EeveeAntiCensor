@@ -82,13 +82,17 @@ static void check(unsigned bytes, bool floating, bool split, unsigned rate) {
     }
 }
 
-static void transition(unsigned rate, unsigned cut, bool stale, bool wrong) {
+static void transition(unsigned rate, unsigned cut, bool stale, bool wrong, unsigned pad) {
     float l[N], r[N], *lanes[] = {l, r};
     const int16_t *next = pcm + 20*N;
+    int16_t file[2*(4801+2*N)] = {0};
+    memcpy(file + 2*pad, next, 4*N*sizeof(*file));
+    unsigned skip = EACLeadingSilence(file, pad + 2*N, rate);
+    assert(skip == (pad <= rate/10 ? pad : 0));
     ready = true;
     installed = ++generation;
     cursor = (EACSync){.pcm=pcm, .length=N+cut, .cursor=N, .rate=rate,
-                       .hits=4, .gain=.5f, .next=next, .nextFrames=2*N,
+                       .hits=4, .gain=.5f, .next=file + 2*skip, .nextFrames=2*N,
                        .revision=++queueRevision};
     if (stale) ++queueRevision;
     for (unsigned i = 0; i < N; ++i) {
@@ -101,7 +105,7 @@ static void transition(unsigned rate, unsigned cut, bool stale, bool wrong) {
     r[N-1] -= .001f;
     float first = l[0], last = r[N-1];
     bool ok = EACRender(lanes, 2, N, rate);
-    if (wrong || stale) {
+    if (wrong || stale || pad > rate/10) {
         assert(!ok && first == l[0] && last == r[N-1]);
         return;
     }
@@ -129,9 +133,17 @@ int main(void) {
         check(4, true, i%2, rate);
     }
     for (unsigned rate = 44100; rate <= 48000; rate += 3900) {
-        for (unsigned cut = 0; cut < N; ++cut) transition(rate, cut, false, false);
-        transition(rate, 240, true, false);
-        transition(rate, 240, false, true);
+        for (unsigned cut = 0; cut < N; ++cut) transition(rate, cut, false, false, 0);
+        transition(rate, 240, true, false, 0);
+        transition(rate, 240, false, true, 0);
+        transition(rate, 240, false, false, 1);
+        transition(rate, 240, false, false, 1152);
+        transition(rate, 240, false, false, rate/10);
+        transition(rate, 240, false, false, rate/10+1);
+        transition(rate, 240, false, true, 1152);
+        int16_t quiet[] = {0, 0, 0, 1, 0, 0};
+        assert(EACLeadingSilence(quiet, 3, rate) == 1);
+        assert(EACLeadingSilence(quiet, 1, rate) == 0);
     }
     puts("12 PCM layouts/rates, 1200 muted buffers, 960 cuts and queue rejection passed");
 }

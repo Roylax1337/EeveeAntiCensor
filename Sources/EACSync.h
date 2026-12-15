@@ -14,4 +14,5 @@ typedef struct {
     unsigned nextFrames, revision;
 } EACSync;
 
+unsigned EACLeadingSilence(const int16_t *pcm, int64_t frames, unsigned rate);
 bool EACReplace(EACSync *s, float *left, float *right, unsigned frames);

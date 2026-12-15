@@ -3,6 +3,15 @@
 
 enum { Points = 48, Band = 2048 };
 
+// Worker only. Consider exact stereo zeros up to 100 ms as possible padding.
+// The render path still requires a match with the incoming audio.
+unsigned EACLeadingSilence(const int16_t *pcm, int64_t frames, unsigned rate) {
+    if (!pcm || (rate != 44100 && rate != 48000)) return 0;
+    for (unsigned i = 0; i < frames && i <= rate / 10; ++i)
+        if (pcm[2*i] || pcm[2*i+1]) return i;
+    return 0;
+}
+
 static float score(const EACSync *s, int64_t at, const unsigned *indices,
                    const float *input, float energy, float *gain) {
     float xy = 0, yy = 0;
