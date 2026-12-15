@@ -1,0 +1,78 @@
+"""Generate a private source tree for the pinned upstream, without modifying it."""
+import argparse
+import hashlib
+from pathlib import Path
+import shutil
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+REV = "85d61ac2efffbdc5e0c5298e692fca74ef797f63"
+DIGEST = "73fc75e1df5cb4a039b1df1ea99bccec484bea393fd20e165c405c7bac26e40e"
+
+
+def replace(path, old, new):
+    contents = path.read_text()
+    if contents.count(old) != 1:
+        raise ValueError(f"Unexpected insertion point in {path.name}: {old}")
+    path.write_text(contents.replace(old, new))
+
+
+def stage(root):
+    c = root / "Sources/EeveeSpotifyC"
+    k = root / "Sources/EeveeSpotify/Karaoke"
+    bridge = c / "EACBridge"
+    bridge.mkdir()
+    (c / "EAC").mkdir()
+    for name in ("EACSync.c", "EACSync.h", "EACNative.m", "EACNative.h", "EACBridge.h"):
+        destination = bridge if name == "EACBridge.h" else c / "EAC"
+        shutil.copyfile(ROOT / "Sources" / name, destination / name)
+    (bridge / "module.modulemap").write_text('module EACBridge { header "EACBridge.h" export * }\n')
+    mk = root / "Makefile"
+    replace(mk, "REPO_SLUG ?=", "REPO_SLUG := SideloadLabs/EeveeSpotifyReincarnated\nREPO_SLUG ?=")
+    replace(mk, "BRANCH_NAME ?=", f"BRANCH_NAME := {REV}\nBRANCH_NAME ?=")
+    for flags in ("SWIFTFLAGS", "CFLAGS"):
+        marker = f"EeveeSpotify_{flags} = "
+        replace(mk, marker, marker + "-ISources/EeveeSpotifyC/EACBridge ")
+    replace(mk, "EeveeSpotify_FRAMEWORKS = AudioToolbox",
+            "EeveeSpotify_FRAMEWORKS = AudioToolbox AVFoundation")
+    observer = k / "KaraokeHooks.x.swift"
+    replace(observer, "import Orion", "import Orion\nimport EACBridge")
+    replace(observer, "queueDidChange queue: AnyObject) {}",
+            "queueDidChange queue: AnyObject) { EACQueueChanged(queue) }")
+    tracker = k / "KaraokePlaybackTracker.swift"
+    replace(tracker, "import Foundation", "import Foundation\nimport EACBridge")
+    marker = "func processStateChange(state: AnyObject) {"
+    replace(tracker, marker, marker + "\n        EACObserveState(state)")
+    engine = c / "SpeedPitch/SpeedPitchEngine.m"
+    marker = '#import "TimePitch.h"'
+    replace(engine, marker, marker + '\n#import "../EAC/EACNative.h"')
+    replace(engine, "(unit || EqualizerWanted())", "(unit || EqualizerWanted() || EACReady())")
+    marker = "    BOOL shifted = unit && EeveeTimePitchProcess(unit, lanes, frames);"
+    replace(engine, marker, """    BOOL replaced = !silent && !unit && !atomic_load(&sg_engaged) &&
+                    !(*flags & kAudioUnitRenderAction_PostRenderError) &&
+                    EACRender(lanes, channels, frames, rate);
+""" + marker)
+    replace(engine, "if ((!shifted && !equalized) || direct)",
+            "if ((!replaced && !shifted && !equalized) || direct)")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    if args.output.exists() or args.output.is_symlink():
+        parser.error("Choose a new output directory")
+    if hashlib.sha256(args.archive.read_bytes()).hexdigest() != DIGEST:
+        parser.error("The source archive does not match the pinned revision")
+    with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
+        with tarfile.open(args.archive) as source:
+            source.extractall(tmp, filter="data")
+        tree = Path(tmp) / ("EeveeSpotifyReincarnated-" + REV)
+        stage(tree)
+        tree.rename(args.output)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,7 @@
+#pragma once
+#import <Foundation/Foundation.h>
+
+#import "EACBridge.h"
+bool EACReady(void);
+bool EACRender(float * _Nonnull * _Nonnull lanes, unsigned channels,
+               unsigned frames, double rate);
