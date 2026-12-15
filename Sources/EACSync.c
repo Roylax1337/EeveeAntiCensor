@@ -17,11 +17,31 @@ static float score(const EACSync *s, int64_t at, const unsigned *indices,
     return xy / sqrtf(yy * energy);
 }
 
+// A cached start can lock in one callback only if four disjoint windows
+// agree on offset and level. Check both channels, not just the search points.
+static bool alignedStart(const int16_t *p, const float *left, const float *right,
+                         unsigned n, float gain) {
+    for (unsigned part = 0; part < 4; ++part) {
+        float error = 0, energy = 0;
+        for (unsigned i = part * n / 4; i < (part + 1) * n / 4; ++i) {
+            float l = left[i], r = right[i];
+            float dl = l - p[2*i] * (gain / 32768);
+            float dr = r - p[2*i+1] * (gain / 32768);
+            error += dl*dl + dr*dr;
+            energy += l*l + r*r;
+        }
+        if (!(energy > 1e-4f && error < .04f * energy)) return false;
+    }
+    return true;
+}
+
 bool EACReplace(EACSync *s, float *left, float *right, unsigned n) {
     if (!s || !s->pcm || !left || !right || n < 64 || n > 8192 ||
         (s->rate != 44100 && s->rate != 48000) || s->length < n ||
         s->cursor < 0 || s->cursor > s->length) return false;
     int64_t at = s->cursor;
+    bool fast = s->warmStart && n >= 256 && at < s->rate / 2 && !s->hits;
+    s->warmStart = false;
     s->cursor += n;
     float input[Points], energy = 0, gain = 0;
     unsigned indices[Points];
@@ -39,28 +59,33 @@ bool EACReplace(EACSync *s, float *left, float *right, unsigned n) {
     if (!s->hits) {
         if (energy < 1e-5f) return false;
         // Search alternating bands around the advancing player clock, spreading
-        // the work over callbacks. Always validate on subsequent fresh buffers.
+        // the work over callbacks. Reject ambiguous peaks for fast start.
         int offset = (int)(s->sweep + 1) / 2 * (s->sweep % 2 ? 1 : -1);
         s->sweep = (s->sweep + 1) % 49;
         int64_t start = at + offset * Band - Band / 2;
-        float best = 0;
+        if (fast && start < 0) start = 0;
+        float best = 0, runner = 0;
         int64_t found = at;
         for (int64_t j = start; j < start + Band; ++j) {
             if (j < 0 || j > s->length - n) continue;
             float v = score(s, j, indices, input, energy, &gain);
-            if (v > best) { best = v; found = j; }
+            if (v > best) { runner = best; best = v; found = j; }
+            else if (v > runner) runner = v;
         }
         if (best < .91f) return false;
+        fast = fast && best > .98f && best - runner > .003f;
         at = found;
     }
     if (at > s->length - n) { s->hits = 0; return false; }
     float confidence = score(s, at, indices, input, energy, &gain);
     if (confidence >= .91f && gain > .05f && gain < 4.f) {
+        fast = fast && gain <= 1 && alignedStart(s->pcm + 2 * at, left, right, n, gain);
         s->cursor = at + n;
         s->weak = 0;
         s->sweep = 0;
         gain = fminf(1, gain);
         s->gain = s->hits ? .95f * s->gain + .05f * gain : gain;
+        if (fast) s->hits = 4;
         if (s->hits < 4) ++s->hits;
         if (s->hits < 4) return false;
     } else {

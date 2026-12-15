@@ -9,6 +9,7 @@ typedef struct {
     int64_t length, cursor;
     unsigned rate, sweep, hits, weak;
     float gain;
+    bool warmStart;
 } EACSync;
 
 bool EACReplace(EACSync *s, float *left, float *right, unsigned frames);

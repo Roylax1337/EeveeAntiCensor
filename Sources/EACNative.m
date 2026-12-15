@@ -24,13 +24,13 @@ bool EACRender(float **lanes, unsigned channels, unsigned frames, double rate) {
     return ok;
 }
 
-static void install(NSData *pcm, unsigned rate, double seconds, unsigned tag) {
+static void install(NSData *pcm, unsigned rate, double seconds, unsigned tag, bool warm) {
     if (tag != atomic_load(&generation)) return;
     atomic_store(&ready, false);
     while (atomic_flag_test_and_set(&busy)) [NSThread sleepForTimeInterval:.001];
     owner = pcm;
     cursor = (EACSync){.pcm = owner.bytes, .length = owner.length / 4,
-                       .cursor = llround(seconds * rate), .rate = rate};
+                       .cursor = llround(seconds * rate), .rate = rate, .warmStart = warm};
     installed = tag;
     atomic_flag_clear(&busy);
     atomic_store(&ready, pcm != nil && tag == atomic_load(&generation));
@@ -137,6 +137,7 @@ static void prepare(NSString *key) {
     if (!isCurrent && !EACReady() && catalog[current]) return;
     NSString *cacheKey = [NSString stringWithFormat:@"%@-%u", key, sampleRate];
     NSData *pcm = [decoded objectForKey:cacheKey];
+    bool warm = pcm != nil;
     if (!pcm) {
         pcm = decode(local, sampleRate);
         if (!pcm) return;
@@ -144,7 +145,10 @@ static void prepare(NSString *key) {
     }
     if (isCurrent && !EACReady() && activeTag == atomic_load(&generation)) {
         double seconds = anchor + MAX(0, NSProcessInfo.processInfo.systemUptime - stamp);
-        install(pcm, sampleRate, seconds, activeTag);
+        install(pcm, sampleRate, seconds, activeTag, warm);
+        // A queue update may have arrived while this track was downloading.
+        if (EACReady() && upcoming && ![upcoming isEqual:current])
+            dispatch_async(work, ^{ prepare(upcoming); });
     }
 }
 
@@ -228,7 +232,7 @@ static void initialize(void) {
                         atomic_store(&ready, false);
                         dispatch_async(work, ^{
                             if (tag != atomic_load(&generation)) return;
-                            install(nil, 0, 0, tag);
+                            install(nil, 0, 0, tag, false);
                             updateRate();
                             if (playing) prepare(current);
                         });
@@ -272,7 +276,7 @@ void EACObserveState(id state) {
             anchor = seconds;
             stamp = now;
             if (!play) {
-                install(nil, 0, 0, tag);
+                install(nil, 0, 0, tag, false);
                 return;
             }
             updateRate();

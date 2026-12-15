@@ -50,5 +50,31 @@ int main(void) {
     assert(!EACReplace(&s, left, right, N));
     assert(!s.hits);
     assert(!EACReplace(&s, NULL, right, N));
-    puts("49 offsets, bounded silence, unrelated audio and end checks passed");
+    for (unsigned rate = 44100; rate <= 48000; rate += 3900) {
+        EACSync warm = {.pcm=pcm, .length=Frames, .rate=rate, .warmStart=true};
+        for (int offset = 0; offset <= 1500; offset += 375) {
+            s = warm;
+            fill(offset);
+            left[3] += .001f;
+            assert(EACReplace(&s, left, right, N));
+            assert(s.cursor == offset + N && s.hits == 4);
+            assert(fabsf(left[3] - pcm[2*(offset+3)] / 65536.f) < 1e-5f);
+        }
+        s = warm;
+        fill(0);
+        for (int i = 0; i < N/4; ++i) right[i] = -right[i];
+        assert(!EACReplace(&s, left, right, N));
+        s = warm;
+        memset(left, 0, sizeof left);
+        memset(right, 0, sizeof right);
+        assert(!EACReplace(&s, left, right, N));
+        s = warm;
+        fill(0);
+        assert(!EACReplace(&s, left, right, 128));
+    }
+    memcpy(pcm + 2*N, pcm, 2*N*sizeof(*pcm));
+    s = (EACSync){.pcm=pcm, .length=Frames, .rate=48000, .warmStart=true};
+    fill(0);
+    assert(!EACReplace(&s, left, right, N));
+    puts("49 offsets, warm starts, ambiguous starts, silence and end checks passed");
 }
