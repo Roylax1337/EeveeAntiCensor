@@ -15,9 +15,12 @@ cc -std=c11 -O2 -Wall -Wextra -Werror -I Sources Sources/EACSync.c tests/sync.c 
 curl -fsSL https://codeload.github.com/SideloadLabs/EeveeSpotifyReincarnated/tar.gz/85d61ac2efffbdc5e0c5298e692fca74ef797f63 -o .build/eevee.tar.gz
 python3 scripts/prepare_eevee.py .build/eevee.tar.gz --output .build/staged
 bash scripts/check_ios_sources.sh .build/staged
+python3 tests/render.py .build/staged
 ```
 
 Сценарий сверяет SHA-256 архива и создаёт новый каталог. Для повторного запуска укажите свободный путь. В Git хранятся только собственные исходники и сценарии.
+
+Тест вывода компилирует обработчик из подготовленного дерева с моделью аудиобуферов. Он проверяет PCM S16, S32 и Float32 на двух частотах с раздельными и чередующимися каналами. Обычные нули в музыке и системный флаг тишины проверяются отдельно. Эмуляция не проверяет работу очереди Spotify, фонового режима и физических устройств.
 
 ## Что осталось до первой сборки
 
