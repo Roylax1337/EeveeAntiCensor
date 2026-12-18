@@ -93,6 +93,24 @@ static BOOL fits(NSString *name, NSArray *parts) {
     _byID = [ids copy];
     _byTitle = [titles copy];
     _byArtist = [artists copy];
+    _rowTitles = [NSMutableDictionary new];
+    _learned = [NSMutableDictionary new];
+    // Spotify displays Хата. Both the source title and spotify_title in
+    // Add-ons say Трэп Хата. Only seed the verified pair, never a URL.
+    NSString *sid = @"18PfjGbeWbadWdC7djNxgM";
+    if ([[[_byID objectForKey:sid] lastPathComponent] isEqual:@"30212997"]) {
+        [self rememberRow:sid title:@"Хата" artists:@[@"Yanix", @"ATL"]];
+    }
+    // Other verified pairs can already provide a distinct Spotify title.
+    for (id pair in array(matches)) {
+        if (![pair isKindOfClass:NSDictionary.class] ||
+            ![text([pair objectForKey:@"status"]) hasPrefix:@"verified_"]) continue;
+        NSString *key = text([pair objectForKey:@"spotify_id"]);
+        if (![[[_byID objectForKey:key] lastPathComponent] isEqual:[pair objectForKey:@"yandex_id"]]) continue;
+        [self rememberRow:key title:[pair objectForKey:@"spotify_title"] artists:[pair objectForKey:@"artists"]];
+    }
+    // Only new names observed on this device need persistence.
+    [_learned removeAllObjects];
     return self;
 }
 
@@ -103,10 +121,10 @@ static BOOL fits(NSString *name, NSArray *parts) {
     if (text(spotifyID).length != 22) return nil;
     NSURL *direct = [_byID objectForKey:spotifyID];
     if (direct) return direct;
-    return [self lookupTitle:title artists:artists];
+    return [self lookupTitle:title artists:artists useRowNames:NO];
 }
 
-- (NSURL *)lookupTitle:(NSString *)title artists:(NSArray *)artists {
+- (NSURL *)lookupTitle:(NSString *)title artists:(NSArray *)artists useRowNames:(BOOL)useRowNames {
     NSString *name = normalize(title);
     if (!name.length) return nil;
     NSMutableSet *names = [NSMutableSet set];
@@ -116,7 +134,10 @@ static BOOL fits(NSString *name, NSArray *parts) {
     }
     if (!names.count) return nil;
     NSURL *result = nil;
-    for (NSDictionary *entry in [_byTitle objectForKey:name]) {
+    NSArray *entries = [_byTitle objectForKey:name];
+    NSArray *aliases = useRowNames ? [_rowTitles objectForKey:name] : nil;
+    if (aliases.count) entries = entries ? [entries arrayByAddingObjectsFromArray:aliases] : aliases;
+    for (NSDictionary *entry in entries) {
         if (![names intersectsSet:[entry objectForKey:@"artists"]]) continue;
         NSURL *candidate = [entry objectForKey:@"url"];
         if (result && ![result isEqual:candidate]) return nil;
@@ -134,6 +155,43 @@ static BOOL fits(NSString *name, NSArray *parts) {
         }
     }
     return result;
+}
+
+- (BOOL)rememberRow:(NSString *)spotifyID title:(NSString *)title artists:(NSArray *)artists {
+    NSURL *url = [_byID objectForKey:text(spotifyID)];
+    if (!url || !text(title).length || !array(artists).count || artists.count > 20) return NO;
+    NSString *name = normalize(title);
+    if (!name.length) return NO;
+    NSMutableSet *names = [NSMutableSet set];
+    for (id artist in artists) {
+        NSString *value = normalize(artist);
+        if (value.length) [names addObject:value];
+    }
+    if (!names.count) return NO;
+    // Only retain names that are missing from the original catalog.
+    for (NSDictionary *entry in [_byTitle objectForKey:name]) {
+        if ([url isEqual:[entry objectForKey:@"url"]] &&
+            [names intersectsSet:[entry objectForKey:@"artists"]]) return NO;
+    }
+    NSDictionary *entry = @{@"url":url, @"artists":[names copy]};
+    if ([[_rowTitles objectForKey:name] containsObject:entry]) return NO;
+    add(_rowTitles, name, entry);
+    [_learned setObject:@{@"id":url.lastPathComponent, @"title":name, @"artists":names.allObjects}
+                 forKey:spotifyID];
+    return YES;
+}
+
+- (NSDictionary *)savedRowNames { return [_learned copy]; }
+
+- (void)restoreRowNames:(NSDictionary *)saved {
+    if (![saved isKindOfClass:NSDictionary.class]) return;
+    for (NSString *sid in saved) {
+        id record = [saved objectForKey:sid];
+        if (![record isKindOfClass:NSDictionary.class]) continue;
+        // No cached title may revive a removed or reassigned mapping.
+        if (![[[_byID objectForKey:sid] lastPathComponent] isEqual:[record objectForKey:@"id"]]) continue;
+        [self rememberRow:sid title:[record objectForKey:@"title"] artists:[record objectForKey:@"artists"]];
+    }
 }
 
 - (NSURL *)matchRow:(NSString *)spotifyID lines:(NSArray *)lines {
@@ -172,14 +230,16 @@ static BOOL fits(NSString *name, NSArray *parts) {
                 [NSCharacterSet characterSetWithCharactersInString:@",;&"]]];
         }
     }
-    NSURL *result = [self lookupTitle:title artists:artists];
+    // Never infer a verified Spotify ID over a different ID supplied by a row.
+    BOOL useRowNames = !text(spotifyID).length;
+    NSURL *result = [self lookupTitle:title artists:artists useRowNames:useRowNames];
     // Some Spotify list views append a featured artist to the track title.
     // Keep version names (remixes, live cuts) and the artist requirement.
     if (result || (![title containsString:@"("] && ![title containsString:@"["])) return result;
     NSRange credit = [title rangeOfString:@"(?i)\\s+[\\[(](?:feat|ft)\\.?\\s+[^\\])]+[\\])]$"
                                  options:NSRegularExpressionSearch];
     if (credit.location == NSNotFound) return nil;
-    return [self lookupTitle:[title substringToIndex:credit.location] artists:artists];
+    return [self lookupTitle:[title substringToIndex:credit.location] artists:artists useRowNames:useRowNames];
 }
 @end
 

@@ -189,6 +189,11 @@ static NSURL *lookup(NSString *key, NSDictionary *info) {
     return [catalog lookup:key title:info[@"title"] artists:info[@"artists"]];
 }
 
+static void displayMatch(NSString *sid, NSDictionary *info) {
+    EACCatalog *index = catalog;
+    dispatch_async(dispatch_get_main_queue(), ^{ EACDisplayMatch(index, sid, info); });
+}
+
 static void updateLinks(void) {
     NSURL *now = lookup(current, currentInfo);
     NSURL *next = lookup(upcoming, upcomingInfo);
@@ -203,13 +208,9 @@ static void updateLinks(void) {
     }
     currentLink = now;
     upcomingLink = next;
-    // A playing track can expose artist metadata that its compact row omits.
-    // Share the resolved ID only, outside the render callback.
-    if (now && current) {
-        EACCatalog *index = catalog;
-        NSString *sid = current;
-        dispatch_async(dispatch_get_main_queue(), ^{ EACDisplayMatch(index, sid); });
-    }
+    // List rows often lack the ID. Pass value snapshots, never player objects.
+    if (now && current) displayMatch(current, currentInfo);
+    if (next && upcoming && ![current isEqual:upcoming]) displayMatch(upcoming, upcomingInfo);
     for (NSURL *url in failures.allKeys) {
         if (![url isEqual:now] && ![url isEqual:next]) [failures removeObjectForKey:url];
     }
@@ -347,7 +348,19 @@ static void fetchDocuments(NSDictionary<NSString *, NSString *> *paths,
     dispatch_group_notify(group, indexing, ^{ complete(files); });
 }
 
+static NSURL *rowNamesFile(void) {
+    return [folder URLByAppendingPathComponent:@"row-names-v1.json"];
+}
+
+void EACSaveRowNames(NSDictionary *names) {
+    dispatch_async(indexing, ^{
+        NSData *data = [NSJSONSerialization dataWithJSONObject:names options:0 error:nil];
+        [data writeToURL:rowNamesFile() atomically:YES];
+    });
+}
+
 static void publish(EACCatalog *index) {
+    [index restoreRowNames:parseJSON([NSData dataWithContentsOfURL:rowNamesFile()])];
     dispatch_async(work, ^{
         catalog = index;
         dispatch_async(dispatch_get_main_queue(), ^{ EACDisplayCatalog(index); });

@@ -1,9 +1,11 @@
 #pragma once
 #import <Foundation/Foundation.h>
 
-// Immutable after construction. All lookups run outside the render callback.
+// Playback indexes are immutable. After publication only the UI thread
+// reads or updates the separate list of Spotify display names.
 @interface EACCatalog : NSObject {
     NSDictionary *_byID, *_byTitle, *_byArtist;
+    NSMutableDictionary *_rowTitles, *_learned;
     NSUInteger _count;
 }
 - (instancetype)initWithRows:(NSArray *)rows matches:(NSArray *)matches;
@@ -11,6 +13,9 @@
 - (NSUInteger)pairCount;
 - (NSURL *)lookup:(NSString *)spotifyID title:(NSString *)title artists:(NSArray *)artists;
 // List cells often expose only a title and subtitle. Playback still requires an ID.
+- (BOOL)rememberRow:(NSString *)spotifyID title:(NSString *)title artists:(NSArray *)artists;
+- (void)restoreRowNames:(NSDictionary *)saved;
+- (NSDictionary *)savedRowNames;
 - (NSURL *)matchRow:(NSString *)spotifyID lines:(NSArray *)lines;
 @end
 NSString *EACRowID(NSString *value);

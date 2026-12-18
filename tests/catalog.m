@@ -59,12 +59,50 @@ static void checkTrackRow(void) {
         matches:@[@{@"spotify_id":sid, @"yandex_id":@"30212997", @"status":@"verified_review"}]];
     NSURL *track = [catalog lookup:sid title:nil artists:nil];
     assert(track && [[catalog matchRow:sid lines:@[]] isEqual:track]);
+    // The Spotify title is shorter than both upstream manifests.
+    assert(([[catalog matchRow:nil lines:@[@"Хата", @"E Yanix, ATL"]] isEqual:track]));
+    assert([[catalog matchRow:nil lines:@[@"Хата • Yanix, ATL"]] isEqual:track]);
+    assert((![catalog matchRow:nil lines:@[@"Хата", @"Другой"]]));
+    assert((![catalog matchRow:unknown lines:@[@"Хата", @"Yanix"]]));
+    assert(![catalog matchRow:nil lines:@[@"Хата"]]);
+    assert(![catalog lookup:unknown title:@"Хата" artists:@[@"Yanix"]]);
+    assert(!catalog.savedRowNames.count);
     assert([[catalog matchRow:nil lines:@[@"Трэп Хата • Yanix, ATL"]] isEqual:track]);
     assert(([[catalog matchRow:nil lines:@[@"Трэп Хата", @"Yanix ∙ ATL"]] isEqual:track]));
     assert([[catalog matchRow:nil lines:@[@"Трэп Хата\nE\nYanix,\u00a0ATL"]] isEqual:track]);
     assert(([[catalog matchRow:nil lines:@[@"Трэп Хата (feat. ATL)", @"Yanix"]] isEqual:track]));
     assert((![catalog matchRow:nil lines:@[@"Трэп Хата (Live)", @"Yanix"]]));
     assert((![catalog matchRow:nil lines:@[@"Трэп Хата", @"Другой"]]));
+}
+
+static void checkLearnedNames(void) {
+    NSArray *rows = @[row(@"10", @"Catalog name", @"Artist"), row(@"11", @"Conflict", @"Artist")];
+    NSArray *pairs = @[@{@"spotify_id":known, @"yandex_id":@"10", @"status":@"verified_review",
+                         @"spotify_title":@"Spotify name", @"artists":@[@"Artist"]}];
+    EACCatalog *c = [[EACCatalog alloc] initWithRows:rows matches:pairs];
+    NSURL *track = [c lookup:known title:nil artists:nil];
+    NSArray *lines = @[@"New name", @"Artist"];
+    assert([[c matchRow:nil lines:@[@"Spotify name, Artist"]] isEqual:track]);
+    assert(![c matchRow:nil lines:lines]);
+    assert(![c rememberRow:unknown title:@"New name" artists:@[@"Artist"]]);
+    assert(![c rememberRow:known title:@"Catalog name" artists:@[@"Artist"]]);
+    assert(![c rememberRow:known title:@"New name" artists:@[]]);
+    assert([c rememberRow:known title:@"New name" artists:@[@"Artist"]]);
+    assert(![c rememberRow:known title:@"NEW NAME" artists:@[@"artist"]]);
+    assert([[c matchRow:nil lines:lines] isEqual:track]);
+    assert(![c lookup:unknown title:@"New name" artists:@[@"Artist"]]);
+    NSDictionary *saved = c.savedRowNames;
+    assert(saved.count == 1);
+    EACCatalog *restart = [[EACCatalog alloc] initWithRows:rows matches:pairs];
+    [restart restoreRowNames:saved];
+    assert([[restart matchRow:nil lines:lines] isEqual:track]);
+    EACCatalog *changed = [[EACCatalog alloc] initWithRows:rows
+        matches:@[@{@"spotify_id":known, @"yandex_id":@"11", @"status":@"verified_review"}]];
+    [changed restoreRowNames:saved];
+    assert(![changed matchRow:nil lines:lines]);
+    assert([c rememberRow:known title:@"Conflict" artists:@[@"Artist"]]);
+    assert(![c matchRow:nil lines:@[@"Conflict, Artist"]]);
+    assert([[c matchRow:known lines:@[@"Conflict, Artist"]] isEqual:track]);
 }
 
 static void checkFeed(void) {
@@ -89,6 +127,7 @@ int main(void) {
     @autoreleasepool {
         checkLookup();
         checkTrackRow();
+        checkLearnedNames();
         checkFeed();
         puts("Catalog lookup, ambiguity, source formats and URL checks passed");
     }

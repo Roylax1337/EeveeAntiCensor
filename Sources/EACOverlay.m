@@ -13,8 +13,15 @@ void EACDisplayCatalog(EACCatalog *index) {
     rowMatches.countLimit = 1024;
 }
 
-void EACDisplayMatch(EACCatalog *index, NSString *sid) {
-    if (index == indexForUI && sid.length == 22) [rowMatches setObject:@YES forKey:sid];
+void EACDisplayMatch(EACCatalog *index, NSString *sid, NSDictionary *info) {
+    if (index != indexForUI || sid.length != 22) return;
+    if ([index rememberRow:sid title:info[@"title"] artists:info[@"artists"]]) {
+        EACSaveRowNames(index.savedRowNames);
+        // A previously visible row may have cached a miss before playback.
+        // Replace both its cache token and the shared text results.
+        EACDisplayCatalog(index);
+    }
+    [rowMatches setObject:@YES forKey:sid];
 }
 
 @interface EACBadge : UILabel
@@ -156,7 +163,7 @@ static BOOL skipRow(UIView *view) {
 // Cache by cell contents, not by the cell's address. Reused rows can switch
 // from a matching item to an unrelated one without changing the index path.
 @interface EACRowState : NSObject
-@property(nonatomic, weak) EACCatalog *catalog;
+@property(nonatomic, weak) NSCache *cache;
 @property(nonatomic, copy) NSArray *signature;
 @property(nonatomic, strong) EACBadge *marker;
 @property(nonatomic) BOOL matched;
@@ -298,9 +305,9 @@ static void decorate(UIView *cell) {
     }
     if (!state) state = stateForRow(cell);
     NSArray *signature = @[sid ?: @"", [lines copy]];
-    if (state.catalog != indexForUI || ![state.signature isEqual:signature]) {
+    if (state.cache != rowMatches || ![state.signature isEqual:signature]) {
         state.signature = signature;
-        state.catalog = indexForUI;
+        state.cache = rowMatches;
         // A compact album row may expose the URI but omit the artist that
         // was available in search. Retain positive IDs for this catalog only.
         NSNumber *known = sid ? [rowMatches objectForKey:sid] : nil;
