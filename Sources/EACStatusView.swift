@@ -14,6 +14,9 @@ struct EACStatusView: View {
         if status.phase == EACSpotifyOnly {
             return ("Только звук Spotify", "music.note", .secondary)
         }
+        if status.phase == EACExcluded {
+            return ("Трек в исключениях", "minus.circle", .secondary)
+        }
         if status.phase == EACPaused {
             return ("Пауза", "pause.fill", .secondary)
         }
@@ -67,14 +70,14 @@ struct EACStatusView: View {
         let item = display
         List {
             Section(header: Text("Воспроизведение"), footer: Text(
-                "Если в каталоге есть версия без цензуры, она включится после синхронизации. При выключенной подмене всегда звучит Spotify."
+                "Если в каталоге есть версия без цензуры, она включится после синхронизации. Отдельные треки можно исключить в меню AntiCensor на обложке плеера. Для них всегда звучит Spotify."
             )) {
-                SettingsToggle(title: "Автоподмена", subtitle: "Для всех треков",
+                SettingsToggle(title: "Автоподмена", subtitle: "Кроме исключений",
                                icon: "waveform", color: EeveeTheme.accent, isOn: automatic)
                     .disabled(status.phase == EACConflict)
             }
 
-            Section(header: Text("Состояние"), footer: Text("AntiCensor · №8")) {
+            Section(header: Text("Состояние"), footer: Text("AntiCensor · 1.0.0-beta.1")) {
                 SettingsLabel(title: item.label, icon: item.icon, color: item.color)
                 if let catalog = URL(string: "https://github.com/Kochan29k/spotify-anticensor-addons/tree/main/data") {
                     Link(destination: catalog) {

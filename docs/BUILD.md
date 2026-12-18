@@ -1,20 +1,20 @@
 [← EeveeAntiCensor](../README.md)
 
-# Сборка для Feather
+# Сборка EeveeAntiCensor
 
-На выходе получаются `EeveeAntiCensor-Feather-008.deb` и файл `.deb.sha256`. Для установки выбирай пакет с **Feather** в имени. Промежуточный `EeveeAntiCensor-native.deb` не содержит всех зависимостей.
+Готовый пакет `EeveeAntiCensor-1.0.0-beta.1.deb` включает Eevee и зависимости. Промежуточный `EeveeAntiCensor-native.deb` для установки не подходит.
 
 ## GitHub Actions
 
-1. Открой [EeveeAntiCensor Feather](https://github.com/Roylax1337/EeveeAntiCensor/actions/workflows/feather.yml). Чтобы скачать готовый пакет, выбери успешный запуск и перейди к шагу 3.
-2. Если у тебя есть доступ на запись в этот репозиторий, нажми **Run workflow**, выбери `main` и подтверди запуск. Дождись зелёной отметки.
-3. Войди в GitHub, открой страницу запуска и внизу в **Artifacts** скачай архив `EeveeAntiCensor-Feather-008`. Распакуй его. Артефакты хранятся три дня.
+1. [Actions → EeveeAntiCensor](https://github.com/Roylax1337/EeveeAntiCensor/actions/workflows/feather.yml) → **Run workflow → main → Run workflow**. Задание выполняется только при запуске владельцем основного публичного репозитория.
+2. После успешной сборки в разделе **Artifacts** доступен ZIP с пакетом и контрольной суммой. Срок хранения — три дня. Для скачивания нужен вход в GitHub.
+3. [Установка пакета](INSTALL.md). Публикация в Releases выполняется отдельно.
 
-[Сценарий Actions](../.github/workflows/feather.yml) запускается вручную в основном публичном репозитории на ветке `main`. В форке задание будет пропущено из-за проверки ID репозитория. При успешной сборке архив доступен другим пользователям GitHub. Релиз автоматически не создаётся.
+В форках задание пропускается. Локальная сборка не требует доступа на запись в GitHub, IPA и сертификата.
 
 ## На Mac
 
-Нужны полный Xcode 26.3 с iPhoneOS SDK, Metal Toolchain, Git, Homebrew и Python 3.12+ с поддержкой `tarfile.data_filter`. Открой Xcode один раз, чтобы завершить установку. Используй папку без пробелов в пути.
+Нужны полный Xcode 26.3 с iPhoneOS SDK, Metal Toolchain, Git, Homebrew и Python 3.12+ с поддержкой `tarfile.data_filter`. Перед сборкой требуется завершить первый запуск Xcode. Путь к проекту должен быть без пробелов.
 
 ```sh
 git clone https://github.com/Roylax1337/EeveeAntiCensor.git
@@ -27,7 +27,7 @@ xcrun --sdk iphoneos --show-sdk-version
 xcrun --sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
 ```
 
-Если Xcode установлен под другим именем, исправь `DEVELOPER_DIR`. Для повторной сборки нужен новый каталог. Сценарий сам его создаст.
+Путь к Xcode задаёт переменная `DEVELOPER_DIR`. Для повторной сборки нужен новый каталог. Сценарий сам его создаст.
 
 ```sh
 mkdir -p .build
@@ -38,13 +38,13 @@ ls -lh "$out/verified/"
 
 [Сценарий сборки](../scripts/macos_package.sh) загружает закреплённые версии Eevee и Theos. [Подготовка исходников](../scripts/prepare_eevee.py) сверяет SHA-256 архива и добавляет AntiCensor в отдельную копию Eevee. Затем сценарий проверяет исходники, собирает библиотеки и [упаковывает их для Feather](../scripts/feather_package.py). Проверки включают архитектуру arm64, состав архива и пути загрузки библиотек.
 
-Для проверки контрольной суммы открой папку с обоими файлами. При локальной сборке она находится в `$out/verified`.
+Проверка контрольной суммы выполняется в папке с обоими файлами. При локальной сборке она находится в `$out/verified`.
 
 ```sh
-shasum -a 256 -c EeveeAntiCensor-Feather-008.deb.sha256
+shasum -a 256 -c EeveeAntiCensor-1.0.0-beta.1.deb.sha256
 ```
 
-При результате `OK` переходи к [установке на iPhone](../README.md#установка). IPA и ключи подписи остаются у владельца устройства.
+Результат `OK` подтверждает целостность пакета перед [установкой на iPhone](INSTALL.md). IPA и ключи подписи остаются у владельца устройства.
 
 ## Компоненты
 

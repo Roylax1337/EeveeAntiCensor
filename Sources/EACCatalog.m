@@ -53,6 +53,11 @@ static BOOL fits(NSString *name, NSArray *parts) {
     return start && (![text(parts.lastObject) length] || [name hasSuffix:parts.lastObject]);
 }
 
+static BOOL confirmed(NSDictionary *pair) {
+    NSString *status = text([pair objectForKey:@"status"]);
+    return [status hasPrefix:@"verified_"] || [status isEqual:@"Подтверждено"];
+}
+
 @implementation EACCatalog
 - (instancetype)initWithRows:(NSArray *)rows matches:(NSArray *)matches {
     self = [super init];
@@ -79,6 +84,8 @@ static BOOL fits(NSString *name, NSArray *parts) {
         add(titles, name, entry);
         for (NSString *artist in names) add(artists, artist, entry);
     }
+    NSMutableSet *rejected = [NSMutableSet set];
+    NSMutableDictionary *rejectedTitles = [NSMutableDictionary dictionary];
     // Known public pair for Перевес, absent from the upstream Spotify table.
     NSURL *known = [links objectForKey:@"119296544"];
     if (known) [ids setObject:known forKey:@"4urwKQrRumxyl1uhkmHJsI"];
@@ -86,9 +93,25 @@ static BOOL fits(NSString *name, NSArray *parts) {
         if (![pair isKindOfClass:NSDictionary.class]) continue;
         NSString *sid = text([pair objectForKey:@"spotify_id"]);
         NSURL *url = [links objectForKey:text([pair objectForKey:@"yandex_id"])];
-        if (url && sid.length == 22 && [text([pair objectForKey:@"status"]) hasPrefix:@"verified_"] &&
-            ![ids objectForKey:sid]) [ids setObject:url forKey:sid];
+        if (sid.length != 22) continue;
+        if ([[pair objectForKey:@"status"] isEqual:@"Не совпадает"]) {
+            // A rejected ID must not fall back to the remix under the same title.
+            [rejected addObject:sid];
+            NSString *title = normalize([pair objectForKey:@"spotify_title"]);
+            if (!title.length) continue;
+            NSMutableSet *names = [rejectedTitles objectForKey:title] ?: [NSMutableSet set];
+            for (id artist in array([pair objectForKey:@"artists"])) {
+                NSString *name = normalize(artist);
+                if (name.length) [names addObject:name];
+            }
+            [rejectedTitles setObject:names forKey:title];
+        } else if (url && confirmed(pair) && ![ids objectForKey:sid]) {
+            [ids setObject:url forKey:sid];
+        }
     }
+    [ids removeObjectsForKeys:rejected.allObjects];
+    _rejectedIDs = [rejected copy];
+    _rejectedTitles = [rejectedTitles copy];
     _count = links.count;
     _byID = [ids copy];
     _byTitle = [titles copy];
@@ -104,7 +127,7 @@ static BOOL fits(NSString *name, NSArray *parts) {
     // Other verified pairs can already provide a distinct Spotify title.
     for (id pair in array(matches)) {
         if (![pair isKindOfClass:NSDictionary.class] ||
-            ![text([pair objectForKey:@"status"]) hasPrefix:@"verified_"]) continue;
+            !confirmed(pair)) continue;
         NSString *key = text([pair objectForKey:@"spotify_id"]);
         if (![[[_byID objectForKey:key] lastPathComponent] isEqual:[pair objectForKey:@"yandex_id"]]) continue;
         [self rememberRow:key title:[pair objectForKey:@"spotify_title"] artists:[pair objectForKey:@"artists"]];
@@ -118,7 +141,7 @@ static BOOL fits(NSString *name, NSArray *parts) {
 - (NSUInteger)pairCount { return _byID.count; }
 
 - (NSURL *)lookup:(NSString *)spotifyID title:(NSString *)title artists:(NSArray *)artists {
-    if (text(spotifyID).length != 22) return nil;
+    if (text(spotifyID).length != 22 || [_rejectedIDs containsObject:spotifyID]) return nil;
     NSURL *direct = [_byID objectForKey:spotifyID];
     if (direct) return direct;
     return [self lookupTitle:title artists:artists useRowNames:NO];
@@ -132,7 +155,8 @@ static BOOL fits(NSString *name, NSArray *parts) {
         NSString *normalized = normalize(artist);
         if (normalized.length) [names addObject:normalized];
     }
-    if (!names.count) return nil;
+    NSSet *rejected = [_rejectedTitles objectForKey:name];
+    if (!names.count || (rejected && [names intersectsSet:rejected])) return nil;
     NSURL *result = nil;
     NSArray *entries = [_byTitle objectForKey:name];
     NSArray *aliases = useRowNames ? [_rowTitles objectForKey:name] : nil;
@@ -195,6 +219,7 @@ static BOOL fits(NSString *name, NSArray *parts) {
 }
 
 - (NSURL *)matchRow:(NSString *)spotifyID lines:(NSArray *)lines {
+    if (spotifyID && [_rejectedIDs containsObject:spotifyID]) return nil;
     NSURL *direct = text(spotifyID).length == 22 ? [_byID objectForKey:spotifyID] : nil;
     if (direct) return direct;
     if (!lines.count || lines.count > 16) return nil;

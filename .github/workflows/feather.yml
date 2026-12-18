@@ -1,4 +1,4 @@
-name: EeveeAntiCensor Feather
+name: EeveeAntiCensor
 on:
   workflow_dispatch:
 permissions:
@@ -6,7 +6,12 @@ permissions:
 
 jobs:
   package:
-    if: github.repository_id == '1495111744' && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository_id == '1495111744' &&
+      github.event.repository.visibility == 'public' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner
     runs-on: macos-26
     timeout-minutes: 20
     env:
@@ -34,9 +39,9 @@ jobs:
       - name: Upload verified package and checksum
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: EeveeAntiCensor-Feather-008
+          name: EeveeAntiCensor-1.0.0-beta.1
           if-no-files-found: error
           retention-days: 3
           path: |
-            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-Feather-008.deb
-            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-Feather-008.deb.sha256
+            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-1.0.0-beta.1.deb
+            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-1.0.0-beta.1.deb.sha256

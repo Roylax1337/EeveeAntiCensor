@@ -5,7 +5,7 @@ void EACQueueChanged(id _Nonnull queue);
 typedef enum {
     EACWaiting, EACUnknownTrack, EACPaused, EACUnsupported, EACMissing,
     EACDownloading, EACDownloadFailed, EACDecodeFailed, EACWaitingAudio,
-    EACSyncing, EACReplacing, EACConflict, EACSpotifyOnly
+    EACSyncing, EACReplacing, EACConflict, EACSpotifyOnly, EACExcluded
 } EACPhase;
 
 typedef struct {

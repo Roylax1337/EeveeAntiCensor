@@ -462,6 +462,8 @@ static void styleList(UIScrollView *list) {
 @property(nonatomic, strong) EACModeButton *button;
 @property(nonatomic, strong) NSTimer *timer;
 @property(nonatomic) BOOL reading;
+@property(nonatomic, copy) NSString *menuID;
+@property(nonatomic) BOOL menuExcluded;
 @end
 
 @implementation EACOverlay
@@ -470,7 +472,7 @@ static void styleList(UIScrollView *list) {
     [self tick];
 }
 
-- (UIMenu *)modeMenu:(BOOL)enabled {
+- (UIMenu *)modeMenu:(BOOL)enabled track:(NSString *)key excluded:(BOOL)excluded {
     __weak EACOverlay *weak = self;
     UIAction *replace = [UIAction actionWithTitle:@"Автоподмена"
         image:[UIImage systemImageNamed:@"waveform"] identifier:nil handler:^(__unused UIAction *action) {
@@ -482,14 +484,26 @@ static void styleList(UIScrollView *list) {
     }];
     replace.state = enabled ? UIMenuElementStateOn : UIMenuElementStateOff;
     spotify.state = enabled ? UIMenuElementStateOff : UIMenuElementStateOn;
-    return [UIMenu menuWithTitle:@"Источник для всех треков" children:@[replace, spotify]];
+    UIMenu *modes = [UIMenu menuWithTitle:@"Для всех треков" image:nil identifier:nil
+        options:UIMenuOptionsDisplayInline children:@[replace, spotify]];
+    if (!key) return modes;
+    UIAction *toggle = [UIAction actionWithTitle:excluded ? @"Убрать из исключений" : @"Исключить этот трек"
+        image:[UIImage systemImageNamed:excluded ? @"plus.circle" : @"minus.circle"]
+        identifier:nil handler:^(__unused UIAction *action) {
+        EACSetTrackExcluded(key, !excluded);
+        [weak tick];
+    }];
+    return [UIMenu menuWithTitle:@"AntiCensor" children:@[toggle, modes]];
 }
 
-- (void)paint:(EACStatus)status {
+- (void)paint:(EACStatus)status track:(NSString *)key excluded:(BOOL)excluded {
     BOOL enabled = EACReplacementEnabled();
     NSString *text = @"Автоподмена", *symbol = @"waveform";
     UIColor *color = [UIColor colorWithWhite:.82 alpha:1];
-    if (!enabled) {
+    if (excluded) {
+        text = @"В исключениях";
+        symbol = @"minus.circle";
+    } else if (!enabled) {
         text = @"Spotify";
         symbol = @"music.note";
     } else if (status.phase == EACPaused) {
@@ -525,9 +539,12 @@ static void styleList(UIScrollView *list) {
     self.mini.textColor = color;
     self.mini.accessibilityLabel = [@"AntiCensor · " stringByAppendingString:text];
     if (!self.button) self.button = [[EACModeButton alloc] initWithFrame:CGRectZero];
-    if (!self.button.menu || self.button.selected != enabled) {
+    if (!self.button.menu || self.button.selected != enabled || self.menuExcluded != excluded ||
+        (self.menuID != key && ![self.menuID isEqual:key])) {
+        self.menuID = key;
+        self.menuExcluded = excluded;
         self.button.selected = enabled;
-        self.button.menu = [self modeMenu:enabled];
+        self.button.menu = [self modeMenu:enabled track:key excluded:excluded];
     }
     if (![self.button.caption.text isEqual:text]) {
         self.button.caption.text = text;
@@ -582,8 +599,8 @@ static void styleList(UIScrollView *list) {
     place(self.button, host, f);
 }
 
-- (void)render:(EACStatus)status window:(UIWindow *)window {
-    [self paint:status];
+- (void)render:(EACStatus)status window:(UIWindow *)window track:(NSString *)key excluded:(BOOL)excluded {
+    [self paint:status track:key excluded:excluded];
     UIView *bar = nil, *header = nil, *art = nil;
     NSMutableArray<UIScrollView *> *lists = [NSMutableArray array];
     NSMutableArray<UIView *> *nodes = [NSMutableArray arrayWithObject:window];
@@ -648,11 +665,11 @@ static void styleList(UIScrollView *list) {
             if (!window.isKeyWindow || window.windowLevel != UIWindowLevelNormal) continue;
             self.reading = YES;
             __weak UIWindow *screen = window;
-            EACReadStatus(^(EACStatus status) {
+            EACReadPlayerStatus(^(EACStatus status, NSString *key, bool excluded) {
                 self.reading = NO;
                 UIWindow *live = screen;
                 if (live.isKeyWindow && app.applicationState == UIApplicationStateActive && status.phase != EACConflict)
-                    [self render:status window:live];
+                    [self render:status window:live track:key excluded:excluded];
             });
             return;
         }

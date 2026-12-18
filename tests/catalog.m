@@ -53,6 +53,23 @@ static void checkLookup(void) {
     assert(![c lookup:nil title:@"Песня" artists:@[@"Другой"]]);
 }
 
+static void checkReviewedVersions(void) {
+    NSArray *pairs = @[
+        @{@"spotify_id":unknown, @"yandex_id":@"1", @"status":@"Не совпадает",
+          @"spotify_title":@"Song", @"artists":@[@"Artist"]},
+        @{@"spotify_id":known, @"yandex_id":@"1", @"status":@"Подтверждено",
+          @"spotify_title":@"Song - Remix", @"artists":@[@"Artist"]},
+        @{@"spotify_id":unknown, @"yandex_id":@"1", @"status":@"verified_review"}
+    ];
+    EACCatalog *c = [[EACCatalog alloc] initWithRows:@[row(@"1", @"Song", @"Artist")] matches:pairs];
+    assert(c.pairCount == 1);
+    assert(![c lookup:unknown title:@"Song" artists:@[@"Artist"]]);
+    assert(![c matchRow:unknown lines:@[@"Song - Remix • Artist"]]);
+    assert(![c matchRow:nil lines:@[@"Song • Artist"]]);
+    assert([[[c lookup:known title:nil artists:nil] lastPathComponent] isEqual:@"1"]);
+    assert([c matchRow:nil lines:@[@"Song - Remix • Artist"]]);
+}
+
 static void checkTrackRow(void) {
     NSString *sid = @"18PfjGbeWbadWdC7djNxgM";
     EACCatalog *catalog = [[EACCatalog alloc] initWithRows:@[row(@"30212997", @"трэп хата", @"yanix")]
@@ -126,6 +143,7 @@ static void checkFeed(void) {
 int main(void) {
     @autoreleasepool {
         checkLookup();
+        checkReviewedVersions();
         checkTrackRow();
         checkLearnedNames();
         checkFeed();

@@ -21,6 +21,9 @@
 static atomic_flag busy = ATOMIC_FLAG_INIT;
 static atomic_bool ready, spotifyOnly;
 static NSString *const modeKey = @"EACSpotifyOnly";
+static NSString *const exclusionsKey = @"EACExcludedTrackIDs";
+// Owned by the serial player queue. Never consulted from the render callback.
+static NSMutableSet<NSString *> *excludedIDs;
 static atomic_uint generation;
 static atomic_uint queueRevision;
 static atomic_uint outputRevision, installedOutput;
@@ -186,6 +189,7 @@ static NSURLSession *session;
 static void prepare(NSString *key);
 
 static NSURL *lookup(NSString *key, NSDictionary *info) {
+    if (!key || [excludedIDs containsObject:key]) return nil;
     return [catalog lookup:key title:info[@"title"] artists:info[@"artists"]];
 }
 
@@ -497,6 +501,8 @@ static void initialize(void) {
         atomic_store(&spotifyOnly, [NSUserDefaults.standardUserDefaults boolForKey:modeKey]);
         work = dispatch_queue_create("com.roylax1337.eac.native", DISPATCH_QUEUE_SERIAL);
         dispatch_async(work, ^{
+            NSArray *saved = [NSUserDefaults.standardUserDefaults stringArrayForKey:exclusionsKey];
+            excludedIDs = [NSMutableSet setWithArray:saved ?: @[]];
             NSFileManager *fm = NSFileManager.defaultManager;
             folder = [[fm URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject
                       URLByAppendingPathComponent:@"EACNative" isDirectory:YES];
@@ -556,10 +562,26 @@ void EACSetReplacementEnabled(bool enabled) {
     });
 }
 
+void EACSetTrackExcluded(NSString *key, bool excluded) {
+    initialize();
+    dispatch_async(work, ^{
+        // A menu can stay open across a skip. Never apply it to the next song.
+        if (key.length != 22 || ![key isEqual:current] || activeTag != atomic_load(&generation) ||
+            [excludedIDs containsObject:key] == excluded) return;
+        if (excluded) [excludedIDs addObject:key];
+        else [excludedIDs removeObject:key];
+        updateLinks(); // Also drops installed PCM and any queued preview for this ID.
+        [NSUserDefaults.standardUserDefaults setObject:excludedIDs.allObjects forKey:exclusionsKey];
+        if (!excluded && playing && !EACReady()) prepare(current);
+        if (![current isEqual:upcoming]) prepare(upcoming);
+    });
+}
+
 // Read the worker's selection, never the prefetched track. No UI work,
 // allocation or dispatch from EACRender.
 static EACPhase currentPhase(void) {
     if (atomic_load(&spotifyOnly)) return EACSpotifyOnly;
+    if (current && [excludedIDs containsObject:current]) return EACExcluded;
     if (atomic_load(&interrupted)) return EACPaused;
     if (activeTag != atomic_load(&generation)) return EACWaiting;
     if (!playing || playerPhase == EACPaused) return playerPhase;
@@ -577,15 +599,22 @@ static EACPhase currentPhase(void) {
 }
 
 void EACReadStatus(void (^completion)(EACStatus)) {
+    EACReadPlayerStatus(^(EACStatus status, NSString *key, bool excluded) {
+        completion(status);
+    });
+}
+
+void EACReadPlayerStatus(void (^completion)(EACStatus, NSString *, bool)) {
     if (NSClassFromString(@"EACProbe") || NSClassFromString(@"EACLoadIndicator")) {
-        dispatch_async(dispatch_get_main_queue(), ^{ completion((EACStatus){0, EACConflict}); });
+        dispatch_async(dispatch_get_main_queue(), ^{ completion((EACStatus){0, EACConflict}, nil, false); });
         return;
     }
     initialize();
     dispatch_async(work, ^{
         int count = catalog ? (int)catalog.count : (catalogFailed ? -1 : 0);
         EACStatus snapshot = {count, currentPhase()};
-        NSString *key = current;
+        NSString *key = activeTag == atomic_load(&generation) ? current : nil;
+        bool excluded = key && [excludedIDs containsObject:key];
         dispatch_async(dispatch_get_main_queue(), ^{
             EACStatus visible = snapshot;
             // Some pauses only stop delivery of buffers. Consult Now Playing
@@ -598,7 +627,7 @@ void EACReadStatus(void (^completion)(EACStatus)) {
                     [key isEqual:EACRowID(info[MPNowPlayingInfoPropertyExternalContentIdentifier])])
                     visible.phase = EACPaused;
             }
-            completion(visible);
+            completion(visible, key, excluded);
         });
     });
 }

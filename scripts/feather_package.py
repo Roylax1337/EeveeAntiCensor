@@ -1,4 +1,4 @@
-"""Pack the verified Eevee build and its sideload dependencies for Feather."""
+"""Pack the verified Eevee build and its sideload dependencies."""
 import hashlib
 import os
 from datetime import datetime, timezone
@@ -67,7 +67,7 @@ def stage(build, tree):
     revision = os.environ.get("GITHUB_SHA", "main")
     source = "https://github.com/Roylax1337/EeveeAntiCensor/tree/" + revision
     (notices / "Sources.txt").write_text(
-        f"EeveeAntiCensor for Feather, built {datetime.now(timezone.utc).date()} UTC\n"
+        f"EeveeAntiCensor 1.0.0-beta.1, built {datetime.now(timezone.utc).date()} UTC\n"
         "Modified EeveeSpotify 7.5.1 (GNU GPL v3, see Eevee.txt): "
         "AntiCensor audio processing, queue observer, player UI and settings.\n"
         f"Changes and build scripts: {source}\n"
@@ -75,12 +75,12 @@ def stage(build, tree):
     )
 
     (tree / "DEBIAN").mkdir()
-    (tree / "DEBIAN/control").write_text("""Package: com.roylax1337.eac.feather
-Name: EeveeAntiCensor for Feather
-Version: 7.5.1-8
+    (tree / "DEBIAN/control").write_text("""Package: com.roylax1337.eeveeanticensor
+Name: EeveeAntiCensor
+Version: 1.0.0~beta.1
 Architecture: iphoneos-arm64
 Maintainer: Roylax1337
-Description: Eevee 7.5.1 with AntiCensor and sideload dependencies for Feather
+Description: Eevee 7.5.1 with AntiCensor and sideload dependencies
 Homepage: https://github.com/Roylax1337/EeveeAntiCensor
 """)
     # Do not let a restrictive build-host umask make the deb unreadable.
@@ -133,7 +133,7 @@ def verify_macho(tree):
 
 
 def package(build):
-    target = build / "verified/EeveeAntiCensor-Feather-008.deb"
+    target = build / "verified/EeveeAntiCensor-1.0.0-beta.1.deb"
     with tempfile.TemporaryDirectory() as temp:
         tree = Path(temp) / "payload"
         stage(build, tree)
@@ -146,7 +146,7 @@ def package(build):
         verify_macho(extracted)
     digest = hashlib.sha256(target.read_bytes()).hexdigest()
     target.with_suffix(".deb.sha256").write_text(f"{digest}  {target.name}\n")
-    print(f"Verified Feather package SHA-256 {digest}")
+    print(f"Verified EeveeAntiCensor package SHA-256 {digest}")
 
 
 if __name__ == "__main__":

@@ -4,7 +4,8 @@
 // Playback indexes are immutable. After publication only the UI thread
 // reads or updates the separate list of Spotify display names.
 @interface EACCatalog : NSObject {
-    NSDictionary *_byID, *_byTitle, *_byArtist;
+    NSDictionary *_byID, *_byTitle, *_byArtist, *_rejectedTitles;
+    NSSet *_rejectedIDs;
     NSMutableDictionary *_rowTitles, *_learned;
     NSUInteger _count;
 }
