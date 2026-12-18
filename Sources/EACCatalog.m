@@ -146,12 +146,18 @@ static BOOL fits(NSString *name, NSArray *parts) {
     for (id raw in lines) {
         NSString *line = [text(raw) stringByTrimmingCharactersInSet:space];
         if (!line.length || line.length > 512 || [line isEqual:@"E"] || [line isEqual:@"•"]) continue;
-        if (![parts containsObject:line]) [parts addObject:line];
+        for (NSString *piece in [line componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+            NSString *part = [piece stringByTrimmingCharactersInSet:space];
+            if (part.length && ![parts containsObject:part]) [parts addObject:part];
+            if (parts.count > 16) return nil;
+        }
     }
     if (parts.count == 1) {
         // VoiceOver can expose a single "title, artist" label.
         NSString *only = parts.firstObject;
         NSRange sep = [only rangeOfString:@", "];
+        if (sep.location == NSNotFound) sep = [only rangeOfString:@" • "];
+        if (sep.location == NSNotFound) sep = [only rangeOfString:@" · "];
         if (sep.location == NSNotFound) return nil;
         parts = [@[[only substringToIndex:sep.location], [only substringFromIndex:NSMaxRange(sep)]] mutableCopy];
     }
@@ -162,7 +168,7 @@ static BOOL fits(NSString *name, NSArray *parts) {
         NSString *line = [parts objectAtIndex:i];
         if ([line hasPrefix:@"E "]) line = [line substringFromIndex:2];
         for (NSString *group in [line componentsSeparatedByCharactersInSet:
-                [NSCharacterSet characterSetWithCharactersInString:@"•·"]]) {
+                [NSCharacterSet characterSetWithCharactersInString:@"•·‧"]]) {
             [artists addObject:group];
             [artists addObjectsFromArray:[group componentsSeparatedByString:@", "]];
         }
@@ -173,7 +179,7 @@ static BOOL fits(NSString *name, NSArray *parts) {
 
 NSString *EACRowID(NSString *value) {
     if (!text(value).length || value.length > 512) return nil;
-    NSRange match = [value rangeOfString:@"(?:spotify:track:|open[.]spotify[.]com/track/)[a-zA-Z0-9]{22}(?![a-zA-Z0-9])"
+    NSRange match = [value rangeOfString:@"(?:spotify:track:|open[.]spotify[.]com/(?:intl-[a-zA-Z-]+/)?track/)[a-zA-Z0-9]{22}(?![a-zA-Z0-9])"
                                  options:NSRegularExpressionSearch];
     if (match.location == NSNotFound) return nil;
     return [value substringWithRange:NSMakeRange(NSMaxRange(match) - 22, 22)];

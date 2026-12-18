@@ -37,7 +37,7 @@ def stage(root):
     # Feather installs the dependencies inside the app. Theos rootless
     # otherwise emits only jailbreak locations in the tweak's LC_RPATH.
     replace(mk, "EeveeSpotify_FRAMEWORKS = AudioToolbox",
-            "EeveeSpotify_FRAMEWORKS = AudioToolbox AVFoundation\n"
+            "EeveeSpotify_FRAMEWORKS = AudioToolbox AVFoundation MediaPlayer\n"
             "EeveeSpotify_LDFLAGS += -Xlinker -rpath -Xlinker @executable_path/Frameworks")
     # A standalone metallib next to a dylib is ignored by Feather.
     replace(k / "KaraokeMetalBackgroundView.swift",
@@ -47,11 +47,20 @@ def stage(root):
             '            ?? "/Library/MobileSubstrate/DynamicLibraries/KaraokeBackgroundShader.metallib"')
     startup = root / "Sources/EeveeSpotify/Tweak.x.swift"
     replace(startup, "import EeveeSpotifyC", "import EeveeSpotifyC\nimport EACBridge")
-    replace(startup, "        activateLiquidGlass()", "        activateLiquidGlass()\n        EACStartUI()")
+    shutil.copyfile(ROOT / "Sources/EACRows.x.swift", startup.with_name("EACRows.x.swift"))
+    replace(startup, "        activateLiquidGlass()",
+            "        activateLiquidGlass()\n        EACRowsGroup().activate()\n        EACStartUI()")
     settings = root / "Sources/EeveeSpotify/Settings/Views"
     shutil.copyfile(ROOT / "Sources/EACStatusView.swift", settings / "EACStatusView.swift")
-    replace(settings / "EeveeSettingsView.swift", "            EeveeSettingsVersionView()",
-            "            EeveeSettingsVersionView()\n            EACStatusView()")
+    marker = "            Section {\n                Button {\n                    isPresentingDevNoteSheet = true"
+    replace(settings / "EeveeSettingsView.swift", marker, '''            Section {
+                SettingsLink(title: "AntiCensor", subtitle: "Подмена звука и каталог",
+                             icon: "waveform", color: EeveeTheme.accent) {
+                    EACStatusView()
+                }
+            }
+
+''' + marker)
     observer = k / "KaraokeHooks.x.swift"
     replace(observer, "import Orion", "import Orion\nimport EACBridge")
     replace(observer, "queueDidChange queue: AnyObject) {}",

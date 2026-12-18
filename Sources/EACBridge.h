@@ -15,5 +15,7 @@ typedef struct {
 
 void EACReadStatus(void (^ _Nonnull completion)(EACStatus status));
 void EACStartUI(void);
+void EACRowLayout(id _Nonnull row);
+void EACRowWillReuse(id _Nonnull row);
 _Bool EACReplacementEnabled(void);
 void EACSetReplacementEnabled(_Bool enabled);

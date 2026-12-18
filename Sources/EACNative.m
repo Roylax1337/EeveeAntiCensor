@@ -4,6 +4,7 @@
 #import "EACStorage.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
+#import <MediaPlayer/MPNowPlayingInfoCenter.h>
 #import <stdatomic.h>
 #import <math.h>
 #import <time.h>
@@ -171,7 +172,7 @@ static NSString *current, *upcoming;
 static double anchor, stamp;
 static BOOL playing;
 static EACPhase playerPhase = EACWaiting;
-static BOOL catalogFailed;
+static BOOL catalogFailed, decodeFailed;
 static unsigned sampleRate, activeTag;
 static EACCatalog *catalog;
 static NSDictionary *currentInfo, *upcomingInfo;
@@ -191,7 +192,10 @@ static NSURL *lookup(NSString *key, NSDictionary *info) {
 static void updateLinks(void) {
     NSURL *now = lookup(current, currentInfo);
     NSURL *next = lookup(upcoming, upcomingInfo);
-    if (currentLink && ![currentLink isEqual:now]) install(nil, 0, 0, activeTag, false);
+    if (currentLink && ![currentLink isEqual:now]) {
+        decodeFailed = NO;
+        install(nil, 0, 0, activeTag, false);
+    }
     if (upcomingLink && ![upcomingLink isEqual:next]) {
         while (atomic_flag_test_and_set(&busy)) [NSThread sleepForTimeInterval:.001];
         cursor.next = NULL;
@@ -283,7 +287,10 @@ static void prepare(NSString *key) {
     bool warm = track != nil;
     if (!track) {
         NSData *pcm = decode(local, sampleRate);
-        if (!pcm) return;
+        if (!pcm) {
+            if (isCurrent) decodeFailed = YES;
+            return;
+        }
         [NSFileManager.defaultManager setAttributes:@{NSFileModificationDate:NSDate.date}
                                       ofItemAtPath:local.path error:nil];
         NSMutableData *marks = [NSMutableData dataWithLength:(pcm.length / 4 / EACStride) * sizeof(uint32_t)];
@@ -296,6 +303,7 @@ static void prepare(NSString *key) {
     if (!isCurrent && EACReady()) {
         stagePreview(track.pcm, sampleRate, activeTag, upcomingRevision);
     } else if (isCurrent && !EACReady() && activeTag == atomic_load(&generation)) {
+        decodeFailed = NO;
         double seconds = anchor + MAX(0, NSProcessInfo.processInfo.systemUptime - stamp);
         install(track, sampleRate, seconds, activeTag, warm);
         // A queue update may have arrived while this track was downloading.
@@ -421,7 +429,10 @@ static void loadCatalog(void) {
 static void updateRate(void) {
     double rate = AVAudioSession.sharedInstance.sampleRate;
     unsigned next = rate == 48000 || rate == 44100 ? (unsigned)rate : 0;
-    if (sampleRate != next) atomic_store(&ready, false);
+    if (sampleRate != next) {
+        decodeFailed = NO;
+        atomic_store(&ready, false);
+    }
     sampleRate = next;
 }
 
@@ -451,7 +462,10 @@ static void outputEvent(OutputEvent event) {
         if (event != RouteChanged) atomic_store(&interrupted, event == SessionStopped);
         dispatch_async(work, ^{
             // Only a player report can restore playing. Never resume Spotify here.
-            if (event == SessionStopped) playing = NO;
+            if (event == SessionStopped) {
+                playing = NO;
+                playerPhase = EACPaused;
+            }
             refreshOutput(revision, 0);
         });
     }
@@ -528,13 +542,14 @@ static EACPhase currentPhase(void) {
     if (atomic_load(&spotifyOnly)) return EACSpotifyOnly;
     if (atomic_load(&interrupted)) return EACPaused;
     if (activeTag != atomic_load(&generation)) return EACWaiting;
-    if (!playing) return playerPhase;
+    if (!playing || playerPhase == EACPaused) return playerPhase;
+    if (!catalog) return EACWaiting;
     if (!currentLink) return EACMissing;
-    if (!sampleRate) return EACUnsupported;
+    if (!sampleRate) return EACWaitingAudio;
     if (failures[currentLink].unsignedIntValue >= 4) return EACDownloadFailed;
     if ([pending containsObject:source(currentLink.lastPathComponent)]) return EACDownloading;
     if (activeOutput != atomic_load(&outputRevision)) return EACWaitingAudio;
-    if (!EACReady()) return EACDecodeFailed;
+    if (!EACReady()) return decodeFailed ? EACDecodeFailed : EACWaitingAudio;
     uint64_t stamp = atomic_load(&renderStamp);
     if (!stamp || clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - (stamp & ~UINT64_C(1)) > 500 * NSEC_PER_MSEC)
         return EACWaitingAudio;
@@ -550,7 +565,21 @@ void EACReadStatus(void (^completion)(EACStatus)) {
     dispatch_async(work, ^{
         int count = catalog ? (int)catalog.count : (catalogFailed ? -1 : 0);
         EACStatus snapshot = {count, currentPhase()};
-        dispatch_async(dispatch_get_main_queue(), ^{ completion(snapshot); });
+        NSString *key = current;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            EACStatus visible = snapshot;
+            // Some pauses only stop delivery of buffers. Consult Now Playing
+            // on main, only for this exact track and never for audio control.
+            if (key && (snapshot.phase == EACWaitingAudio || snapshot.phase == EACWaiting ||
+                        snapshot.phase == EACUnsupported)) {
+                NSDictionary *info = MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo;
+                NSNumber *rate = info[MPNowPlayingInfoPropertyPlaybackRate];
+                if ([rate isKindOfClass:NSNumber.class] && rate.doubleValue == 0 &&
+                    [key isEqual:EACRowID(info[MPNowPlayingInfoPropertyExternalContentIdentifier])])
+                    visible.phase = EACPaused;
+            }
+            completion(visible);
+        });
     });
 }
 
@@ -564,6 +593,10 @@ void EACObserveState(id state) {
     double seconds = pos.doubleValue / (duration.doubleValue > 10000 || pos.doubleValue > 10000 ? 1000 : 1);
     NSNumber *speed = number(state, @"playbackSpeed");
     NSNumber *isPlaying = number(state, @"isPlaying");
+    // Pausing can zero the rate before isPlaying changes, or omit position.
+    // Interpret those reports for the UI independently of the audio gate.
+    BOOL paused = (isPlaying && !isPlaying.boolValue) || (speed && speed.doubleValue == 0) ||
+                  number(state, @"isPaused").boolValue;
     BOOL play = key && isPlaying.boolValue && pos &&
                 isfinite(seconds) && seconds >= 0 && seconds < 86400 &&
                 (!speed || speed.doubleValue == 1);
@@ -585,6 +618,7 @@ void EACObserveState(id state) {
         unsigned tag = atomic_load(&generation);
         dispatch_async(work, ^{
             if (tag != atomic_load(&generation)) return;
+            if (activeTag != tag) decodeFailed = NO;
             activeTag = tag;
             BOOL switched = ![key isEqual:current];
             if (switched || (info && ![currentInfo isEqual:info])) {
@@ -593,8 +627,8 @@ void EACObserveState(id state) {
                 updateLinks();
             }
             playing = play;
-            playerPhase = !key ? EACUnknownTrack : !isPlaying || !pos ? EACWaiting :
-                          !isPlaying.boolValue ? EACPaused : EACUnsupported;
+            playerPhase = paused ? EACPaused : !key ? EACUnknownTrack :
+                          speed && speed.doubleValue != 1 ? EACUnsupported : EACWaiting;
             anchor = seconds;
             stamp = now;
             if (!play) {

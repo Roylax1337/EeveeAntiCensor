@@ -39,11 +39,15 @@ static void checkLookup(void) {
     assert(([c matchRow:nil lines:@[@"Зелёный лёд", @"E", @"Трек • Ещё, Артист"]]));
     assert(([c matchRow:nil lines:@[@"П*я", @"Song • Другой"]]));
     assert([c matchRow:nil lines:@[@"Песня, Другой"]]);
+    assert([c matchRow:nil lines:@[@"Песня\nТрек · Другой"]]);
+    assert([c matchRow:nil lines:@[@"Песня • Другой"]]);
+    assert(![c matchRow:nil lines:@[@"Песня • Группа"]]);
     assert((![c matchRow:nil lines:@[@"Песня", @"Группа"]]));
     assert((![c matchRow:nil lines:@[@"Песня", @"Song • Кто-то"]]));
     assert(![c matchRow:nil lines:@[@"Песня"]]);
     assert([[EACRowID(@"spotify:track:1111111111111111111111") description] isEqual:known]);
     assert([EACRowID(@"https://open.spotify.com/track/1111111111111111111111?si=x") isEqual:known]);
+    assert([EACRowID(@"https://open.spotify.com/intl-ru/track/1111111111111111111111") isEqual:known]);
     assert(!EACRowID(@"spotify:track:11111111111111111111112"));
     assert(!EACRowID(@"spotify:album:1111111111111111111111"));
     assert(![c lookup:nil title:@"Песня" artists:@[@"Другой"]]);

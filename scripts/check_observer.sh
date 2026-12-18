@@ -51,8 +51,17 @@ swiftc "${flags[@]}" -typecheck -I "$c/EACBridge" -I "$c/include" \
     "$src/Lyrics/Models/Headers/SPTPlayerTrack.swift" "$src/Shared/Models/Headers/SPTURL.swift"
 view="$src/Settings/Views/EACStatusView.swift"
 grep -q 'EACStatusView()' "$src/Settings/Views/EeveeSettingsView.swift"
+# Exercise the same Eevee controls as the settings page, without loading
+# the app's preferences or the rest of the navigation stack.
+cat > "$out/Style.swift" <<'SWIFT'
+import SwiftUI
+enum EeveeTheme { static let accent = Color.green }
+struct ChevronRightView: View { var body: some View { EmptyView() } }
+SWIFT
+sed -n '/^struct EeveeSettingsStyle:/,/^struct SettingsHero:/ { /^struct SettingsHero:/!p; }' \
+    "$src/Settings/Shared/Design/EeveeStyle.swift" >> "$out/Style.swift"
 if [[ $(uname -s) == Darwin ]]; then
-    swiftc "${flags[@]}" -typecheck -I "$c/EACBridge" "$view"
+    swiftc "${flags[@]}" -typecheck -I "$c/EACBridge" "$view" "$out/Style.swift"
     echo "SwiftUI status view type check passed"
 else
     # The Linux toolchain cannot import the iOS 16.5 SwiftUI os_log overlay.
