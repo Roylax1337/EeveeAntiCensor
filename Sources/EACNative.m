@@ -6,6 +6,13 @@
 #import <stdatomic.h>
 #import <math.h>
 
+@interface EACDecodedTrack : NSObject
+@property(nonatomic, strong) NSData *pcm;
+@property(nonatomic, strong) NSData *marks;
+@end
+@implementation EACDecodedTrack
+@end
+
 // The audio callback never waits or touches Objective-C objects. Only the
 // serial worker installs or releases PCM. It can wait for an in-flight render.
 static atomic_flag busy = ATOMIC_FLAG_INIT;
@@ -14,7 +21,8 @@ static atomic_uint generation;
 static atomic_uint queueRevision;
 static unsigned upcomingRevision;
 static unsigned installed;
-static NSData *owner, *preview;
+static EACDecodedTrack *owner;
+static NSData *preview;
 static EACSync cursor;
 
 bool EACReady(void) { return atomic_load(&ready); }
@@ -28,17 +36,18 @@ bool EACRender(float **lanes, unsigned channels, unsigned frames, double rate) {
     return ok;
 }
 
-static void install(NSData *pcm, unsigned rate, double seconds, unsigned tag, bool warm) {
+static void install(EACDecodedTrack *track, unsigned rate, double seconds, unsigned tag, bool warm) {
     if (tag != atomic_load(&generation)) return;
     atomic_store(&ready, false);
     while (atomic_flag_test_and_set(&busy)) [NSThread sleepForTimeInterval:.001];
-    owner = pcm;
+    owner = track;
     preview = nil;
-    cursor = (EACSync){.pcm = owner.bytes, .length = owner.length / 4,
+    cursor = (EACSync){.pcm = owner.pcm.bytes, .length = owner.pcm.length / 4,
+                       .marks = owner.marks.bytes,
                        .cursor = llround(seconds * rate), .rate = rate, .warmStart = warm};
     installed = tag;
     atomic_flag_clear(&busy);
-    atomic_store(&ready, pcm != nil && tag == atomic_load(&generation));
+    atomic_store(&ready, track != nil && tag == atomic_load(&generation));
 }
 
 static void stagePreview(NSData *pcm, unsigned rate, unsigned tag, unsigned revision) {
@@ -149,7 +158,7 @@ static NSDictionary *currentInfo, *upcomingInfo;
 static NSURL *currentLink, *upcomingLink;
 static NSMutableSet<NSURL *> *pending;
 static NSURL *folder;
-static NSCache<NSString *, NSData *> *decoded;
+static NSCache<NSString *, EACDecodedTrack *> *decoded;
 static NSURLSession *session;
 static void prepare(NSString *key);
 
@@ -212,18 +221,23 @@ static void prepare(NSString *key) {
     BOOL isCurrent = [key isEqual:current];
     if (!isCurrent && !EACReady() && currentLink) return;
     NSString *cacheKey = [NSString stringWithFormat:@"%@-%u", url.lastPathComponent, sampleRate];
-    NSData *pcm = [decoded objectForKey:cacheKey];
-    bool warm = pcm != nil;
-    if (!pcm) {
-        pcm = decode(local, sampleRate);
+    EACDecodedTrack *track = [decoded objectForKey:cacheKey];
+    bool warm = track != nil;
+    if (!track) {
+        NSData *pcm = decode(local, sampleRate);
         if (!pcm) return;
-        [decoded setObject:pcm forKey:cacheKey cost:pcm.length];
+        NSMutableData *marks = [NSMutableData dataWithLength:(pcm.length / 4 / EACStride) * sizeof(uint32_t)];
+        EACIndex(pcm.bytes, pcm.length / 4, marks.mutableBytes);
+        track = [EACDecodedTrack new];
+        track.pcm = pcm;
+        track.marks = marks;
+        [decoded setObject:track forKey:cacheKey cost:pcm.length + marks.length];
     }
     if (!isCurrent && EACReady()) {
-        stagePreview(pcm, sampleRate, activeTag, upcomingRevision);
+        stagePreview(track.pcm, sampleRate, activeTag, upcomingRevision);
     } else if (isCurrent && !EACReady() && activeTag == atomic_load(&generation)) {
         double seconds = anchor + MAX(0, NSProcessInfo.processInfo.systemUptime - stamp);
-        install(pcm, sampleRate, seconds, activeTag, warm);
+        install(track, sampleRate, seconds, activeTag, warm);
         // A queue update may have arrived while this track was downloading.
         if (EACReady() && upcoming && ![upcoming isEqual:current])
             dispatch_async(work, ^{ prepare(upcoming); });

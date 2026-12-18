@@ -4,8 +4,9 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { N = 480, Frames = 48000 * 4 };
+enum { N = 480, Frames = 48000 * 20 };
 static int16_t pcm[Frames * 2];
+static uint32_t marks[Frames / EACStride];
 static float left[N], right[N];
 
 static void fill(unsigned at) {
@@ -15,12 +16,45 @@ static void fill(unsigned at) {
     }
 }
 
+static void checkSeeks(void) {
+    EACIndex(pcm, Frames, marks);
+    for (unsigned rate = 44100; rate <= 48000; rate += 3900) {
+        for (int direction = -1; direction <= 1; direction += 2) {
+            for (int k = 0; k < EACStride; ++k) {
+                int at = Frames/2 + k;
+                int shift = direction * (int)rate * (k % 2 ? 5 : 8);
+                EACSync state = {.pcm=pcm, .marks=marks, .length=Frames,
+                                 .cursor=at+shift, .rate=rate};
+                unsigned n = k % 3 ? N : 128;
+                // Gain change, small noise and a clock offset in either direction.
+                for (int j = 0; j < 10 && state.hits < 4; ++j) {
+                    fill(at);
+                    left[7] += .001f;
+                    bool ok = EACReplace(&state, left, right, n);
+                    at += n;
+                    if (ok) assert(state.cursor == at && j >= 3);
+                    else assert(state.hits < 4);
+                }
+                assert(state.hits == 4 && state.cursor == at);
+            }
+        }
+    }
+    // Two equally convincing excerpts must not start a distant replacement.
+    int from = 5*48000, duplicate = 15*48000;
+    memcpy(pcm+2*duplicate, pcm+2*from, 2*N*sizeof(*pcm));
+    EACIndex(pcm, Frames, marks);
+    EACSync state = {.pcm=pcm, .marks=marks, .length=Frames, .cursor=10*48000, .rate=48000};
+    fill(from);
+    assert(!EACReplace(&state, left, right, N) && !state.hits);
+}
+
 int main(void) {
     unsigned seed = 12;
     for (int i = 0; i < 2 * Frames; ++i) {
         seed = 1664525u * seed + 1013904223u;
         pcm[i] = (int16_t)(seed >> 16);
     }
+    checkSeeks();
     for (int delay = -24000; delay <= 24000; delay += 1000) {
         EACSync s = {.pcm=pcm, .length=Frames, .cursor=25000+delay+(delay%2000 != 0), .rate=48000};
         int at = 25000;
@@ -76,5 +110,5 @@ int main(void) {
     s = (EACSync){.pcm=pcm, .length=Frames, .rate=48000, .warmStart=true};
     fill(0);
     assert(!EACReplace(&s, left, right, N));
-    puts("49 offsets, warm starts, ambiguous starts, silence and end checks passed");
+    puts("256 seek cases, 49 local offsets, warm starts, ambiguity, silence and end checks passed");
 }

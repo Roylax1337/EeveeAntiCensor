@@ -3,6 +3,19 @@
 
 enum { Points = 48, Band = 2048 };
 
+// Off the audio thread, store the direction of local changes, independent
+// of output volume. For 3 minutes at 48 kHz this occupies about 528 KiB.
+void EACIndex(const int16_t *pcm, int64_t frames, uint32_t *marks) {
+    if (!pcm || !marks) return;
+    for (int64_t j = 0; j < frames / EACStride; ++j) {
+        const int16_t *p = pcm + 2 * j * EACStride;
+        uint32_t bits = 0;
+        for (int k = 0; k < 64; k += 2)
+            bits = (bits << 1) | (p[k] + p[k+1] > p[k+10] + p[k+11]);
+        marks[j] = bits;
+    }
+}
+
 // Worker only. Consider exact stereo zeros up to 100 ms as possible padding.
 // The render path still requires a match with the incoming audio.
 unsigned EACLeadingSilence(const int16_t *pcm, int64_t frames, unsigned rate) {
@@ -24,6 +37,52 @@ static float score(const EACSync *s, int64_t at, const unsigned *indices,
     if (xy <= 0 || yy < 1e-6f || energy < 1e-6f) return 0;
     *gain = xy / yy;
     return xy / sqrtf(yy * energy);
+}
+
+// A seek or a different cut can put the right audio outside the local scan.
+// Try every possible phase of the 64-frame grid. A shared byte proposes a
+// candidate, never authorizes a replacement. Reject ties and excessive work.
+static int64_t recover(const EACSync *s, int64_t at, const float *left, const float *right,
+                       unsigned n, const unsigned *indices, const float *input, float energy) {
+    if (!s->marks || n < EACStride + 36) return -1;
+    unsigned char phase[4][256] = {{0}};
+    uint32_t bits = 0, patterns[EACStride];
+    for (int i = 0; i < EACStride + 31; ++i) {
+        bits = (bits << 1) | (left[i]+right[i] > left[i+5]+right[i+5]);
+        if (i < 31) continue;
+        int pos = i - 31;
+        patterns[pos] = bits;
+        for (unsigned b = 0; b < 4; ++b) {
+            unsigned char *slot = &phase[b][(bits >> (8*b)) & 255];
+            *slot = *slot ? 255 : (unsigned char)(pos+1);
+        }
+    }
+    int64_t span = 8 * s->rate;
+    int64_t begin = at > span ? (at - span) / EACStride : 0;
+    int64_t end = (at + span) / EACStride + 2;
+    if (end > s->length / EACStride) end = s->length / EACStride;
+    unsigned tested = 0;
+    int64_t found = -1;
+    float best = 0;
+    for (int64_t block = begin; block < end; ++block) {
+        uint32_t mark = s->marks[block];
+        unsigned previous = 0;
+        for (unsigned b = 0; b < 4; ++b) {
+            unsigned pos = phase[b][(mark >> (8*b)) & 255];
+            if (!pos || pos == 255 || pos == previous) continue;
+            previous = pos;
+            if (__builtin_popcount(mark ^ patterns[pos-1]) > 5) continue;
+            int64_t j = block * EACStride - (pos-1);
+            if (j < 0 || j > s->length - n || j < at-span || j > at+span) continue;
+            if (++tested > 128) return -1;
+            float gain = 0;
+            float v = score(s, j, indices, input, energy, &gain);
+            if (v < .91f || gain <= .05f || gain >= 4.f) continue;
+            if (found >= 0 && (j < found-4 || j > found+4)) return -1;
+            if (v > best) { found = j; best = v; }
+        }
+    }
+    return found;
 }
 
 // A cached start can lock in one callback only if four disjoint windows
@@ -96,7 +155,8 @@ bool EACReplace(EACSync *s, float *left, float *right, unsigned n) {
         s->cursor < 0) return false;
     if (s->cursor > s->length - n && s->hits == 4 && s->next)
         return boundary(s, left, right, n);
-    if (s->cursor > s->length) return false;
+    if (s->cursor > s->length &&
+        (!s->marks || s->hits || s->cursor - s->length > 8 * s->rate)) return false;
     int64_t at = s->cursor;
     bool fast = s->warmStart && n >= 256 && at < s->rate / 2 && !s->hits;
     s->warmStart = false;
@@ -130,7 +190,11 @@ bool EACReplace(EACSync *s, float *left, float *right, unsigned n) {
             if (v > best) { runner = best; best = v; found = j; }
             else if (v > runner) runner = v;
         }
-        if (best < .91f) return false;
+        if (best < .91f) {
+            if (s->sweep % 3 != 1) return false;
+            found = recover(s, at, left, right, n, indices, input, energy);
+            if (found < 0) return false;
+        }
         fast = fast && best > .98f && best - runner > .003f;
         at = found;
     }
