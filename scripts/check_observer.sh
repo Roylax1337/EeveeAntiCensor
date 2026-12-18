@@ -49,4 +49,14 @@ grep -q 'EACObserveState(state)' "$src/Karaoke/KaraokePlaybackTracker.swift"
 swiftc "${flags[@]}" -typecheck -I "$c/EACBridge" -I "$c/include" \
     "$out/Observer.swift" "$src/Karaoke/KaraokePlaybackTracker.swift" \
     "$src/Lyrics/Models/Headers/SPTPlayerTrack.swift" "$src/Shared/Models/Headers/SPTURL.swift"
+view="$src/Settings/Views/EACStatusView.swift"
+grep -q 'EACStatusView()' "$src/Settings/Views/EeveeSettingsView.swift"
+if [[ $(uname -s) == Darwin ]]; then
+    swiftc "${flags[@]}" -typecheck -I "$c/EACBridge" "$view"
+    echo "SwiftUI status view type check passed"
+else
+    # The Linux toolchain cannot import the iOS 16.5 SwiftUI os_log overlay.
+    swiftc -frontend -parse "${flags[@]}" "$view"
+    echo "SwiftUI status view parsed (type checking requires Xcode)"
+fi
 echo "Swift observer and playback tracker type check passed"

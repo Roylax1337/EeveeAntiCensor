@@ -36,6 +36,10 @@ def stage(root):
         replace(mk, marker, marker + "-ISources/EeveeSpotifyC/EACBridge ")
     replace(mk, "EeveeSpotify_FRAMEWORKS = AudioToolbox",
             "EeveeSpotify_FRAMEWORKS = AudioToolbox AVFoundation")
+    settings = root / "Sources/EeveeSpotify/Settings/Views"
+    shutil.copyfile(ROOT / "Sources/EACStatusView.swift", settings / "EACStatusView.swift")
+    replace(settings / "EeveeSettingsView.swift", "            EeveeSettingsVersionView()",
+            "            EeveeSettingsVersionView()\n            EACStatusView()")
     observer = k / "KaraokeHooks.x.swift"
     replace(observer, "import Orion", "import Orion\nimport EACBridge")
     replace(observer, "queueDidChange queue: AnyObject) {}",

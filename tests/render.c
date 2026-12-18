@@ -37,6 +37,8 @@ static atomic_uint outputRevision, installedOutput;
 static atomic_bool interrupted;
 static unsigned installed;
 static EACSync cursor;
+static atomic_uint_fast64_t renderStamp;
+#define clock_gettime_nsec_np(clock) UINT64_C(1000000)
 
 #include "render.inc"
 
@@ -112,6 +114,7 @@ static void transition(unsigned rate, unsigned cut, bool stale, bool wrong, unsi
     r[N-1] -= .001f;
     float first = l[0], last = r[N-1];
     bool ok = EACRender(lanes, 2, N, rate);
+    assert(renderStamp == (UINT64_C(1000000) | ok));
     if (wrong || stale || pad > rate/10) {
         assert(!ok && first == l[0] && last == r[N-1]);
         return;
@@ -145,6 +148,7 @@ static void routeAndQueue(void) {
     assert(!EACReady() && !EACRender(lanes, 2, N, 48000));
     interrupted = false;
     assert(!EACRender(lanes, 2, N, 44100));
+    assert(!(renderStamp & 1));
     assert(!cursor.next && !cursor.cursor);
     ++generation;
     assert(!EACRender(lanes, 2, N, 48000));

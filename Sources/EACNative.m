@@ -6,6 +6,7 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <stdatomic.h>
 #import <math.h>
+#import <time.h>
 
 @interface EACDecodedTrack : NSObject
 @property(nonatomic, strong) NSData *pcm;
@@ -28,6 +29,9 @@ static unsigned installed;
 static EACDecodedTrack *owner;
 static NSData *preview;
 static EACSync cursor;
+// Low bit reports the result of the most recent audio callback. A stale
+// callback must never keep the indicator green when rendering stops.
+static atomic_uint_fast64_t renderStamp;
 
 bool EACReady(void) {
     return atomic_load(&ready) && !atomic_load(&interrupted) &&
@@ -39,6 +43,8 @@ bool EACRender(float **lanes, unsigned channels, unsigned frames, double rate) {
     if (cursor.revision != atomic_load(&queueRevision)) cursor.next = NULL;
     bool ok = installed == atomic_load(&generation) && rate == cursor.rate &&
               EACReplace(&cursor, lanes[0], lanes[1], frames);
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    atomic_store_explicit(&renderStamp, (now & ~UINT64_C(1)) | ok, memory_order_relaxed);
     atomic_flag_clear(&busy);
     return ok;
 }
@@ -48,6 +54,7 @@ static void install(EACDecodedTrack *track, unsigned rate, double seconds, unsig
     atomic_store(&ready, false);
     while (atomic_flag_test_and_set(&busy)) [NSThread sleepForTimeInterval:.001];
     owner = track;
+    atomic_store(&renderStamp, 0);
     preview = nil;
     cursor = (EACSync){.pcm = owner.pcm.bytes, .length = owner.pcm.length / 4,
                        .marks = owner.marks.bytes,
@@ -162,6 +169,8 @@ static dispatch_queue_t work;
 static NSString *current, *upcoming;
 static double anchor, stamp;
 static BOOL playing;
+static EACPhase playerPhase = EACWaiting;
+static BOOL catalogFailed;
 static unsigned sampleRate, activeTag;
 static EACCatalog *catalog;
 static NSDictionary *currentInfo, *upcomingInfo;
@@ -394,10 +403,13 @@ static void loadCatalog(void) {
     }, ^(NSDictionary *files) {
         NSArray *newRows = asList(parseJSON(files[@"rows"]));
         NSArray *newMatches = asList(parseJSON(files[@"matches"]));
-        if (newRows.count < 100 || !newMatches.count) return;
         EACCatalog *index = [[EACCatalog alloc] initWithRows:[newRows arrayByAddingObjectsFromArray:extra] matches:newMatches];
-        if (index.count < MAX(100UL, local.count * 4 / 5) ||
-            index.pairCount < MAX(2UL, local.pairCount * 4 / 5)) return;
+        if (newRows.count < 100 || !newMatches.count ||
+            index.count < MAX(100UL, local.count * 4 / 5) ||
+            index.pairCount < MAX(2UL, local.pairCount * 4 / 5)) {
+            dispatch_async(work, ^{ catalogFailed = YES; });
+            return;
+        }
         saveIndex(file, newRows, newMatches, extra);
         publish(index);
         refreshCommunity(file, newRows, newMatches, extra);
@@ -451,7 +463,10 @@ static void initialize(void) {
             NSFileManager *fm = NSFileManager.defaultManager;
             folder = [[fm URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject
                       URLByAppendingPathComponent:@"EACNative" isDirectory:YES];
-            if (!folder || ![fm createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil]) return;
+            if (!folder || ![fm createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil]) {
+                catalogFailed = YES;
+                return;
+            }
             decoded = [NSCache new];
             decoded.countLimit = 2;
             decoded.totalCostLimit = 80 * 1024 * 1024;
@@ -482,6 +497,37 @@ static void initialize(void) {
     });
 }
 
+// Read the worker's selection, never the prefetched track. No UI work,
+// allocation or dispatch from EACRender.
+static EACPhase currentPhase(void) {
+    if (atomic_load(&interrupted)) return EACPaused;
+    if (activeTag != atomic_load(&generation)) return EACWaiting;
+    if (!playing) return playerPhase;
+    if (!currentLink) return EACMissing;
+    if (!sampleRate) return EACUnsupported;
+    if (failures[currentLink].unsignedIntValue >= 4) return EACDownloadFailed;
+    if ([pending containsObject:source(currentLink.lastPathComponent)]) return EACDownloading;
+    if (activeOutput != atomic_load(&outputRevision)) return EACWaitingAudio;
+    if (!EACReady()) return EACDecodeFailed;
+    uint64_t stamp = atomic_load(&renderStamp);
+    if (!stamp || clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - (stamp & ~UINT64_C(1)) > 500 * NSEC_PER_MSEC)
+        return EACWaitingAudio;
+    return (stamp & 1) ? EACReplacing : EACSyncing;
+}
+
+void EACReadStatus(void (^completion)(EACStatus)) {
+    if (NSClassFromString(@"EACProbe") || NSClassFromString(@"EACLoadIndicator")) {
+        dispatch_async(dispatch_get_main_queue(), ^{ completion((EACStatus){0, EACConflict}); });
+        return;
+    }
+    initialize();
+    dispatch_async(work, ^{
+        int count = catalog ? (int)catalog.count : (catalogFailed ? -1 : 0);
+        EACStatus snapshot = {count, currentPhase()};
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(snapshot); });
+    });
+}
+
 void EACObserveState(id state) {
     if (NSClassFromString(@"EACProbe") || NSClassFromString(@"EACLoadIndicator")) return;
     initialize();
@@ -491,7 +537,8 @@ void EACObserveState(id state) {
     NSNumber *pos = number(state, @"position"), *duration = number(state, @"duration");
     double seconds = pos.doubleValue / (duration.doubleValue > 10000 || pos.doubleValue > 10000 ? 1000 : 1);
     NSNumber *speed = number(state, @"playbackSpeed");
-    BOOL play = key && [number(state, @"isPlaying") boolValue] && pos &&
+    NSNumber *isPlaying = number(state, @"isPlaying");
+    BOOL play = key && isPlaying.boolValue && pos &&
                 isfinite(seconds) && seconds >= 0 && seconds < 86400 &&
                 (!speed || speed.doubleValue == 1);
     double now = NSProcessInfo.processInfo.systemUptime;
@@ -520,6 +567,8 @@ void EACObserveState(id state) {
                 updateLinks();
             }
             playing = play;
+            playerPhase = !key ? EACUnknownTrack : !isPlaying || !pos ? EACWaiting :
+                          !isPlaying.boolValue ? EACPaused : EACUnsupported;
             anchor = seconds;
             stamp = now;
             if (!play) {
