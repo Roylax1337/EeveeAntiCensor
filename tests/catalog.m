@@ -35,6 +35,17 @@ static void checkLookup(void) {
     assert(![c lookup:unknown title:@"Песня" artists:@[]]);
     assert(![c lookup:unknown title:@"Песня" artists:@[@"Чужой"]]);
     assert(![c lookup:unknown title:@"Wrong" artists:@[@"Artist"]]);
+    assert([c matchRow:known lines:@[]]);
+    assert(([c matchRow:nil lines:@[@"Зелёный лёд", @"E", @"Трек • Ещё, Артист"]]));
+    assert(([c matchRow:nil lines:@[@"П*я", @"Song • Другой"]]));
+    assert([c matchRow:nil lines:@[@"Песня, Другой"]]);
+    assert((![c matchRow:nil lines:@[@"Песня", @"Группа"]]));
+    assert((![c matchRow:nil lines:@[@"Песня", @"Song • Кто-то"]]));
+    assert(![c matchRow:nil lines:@[@"Песня"]]);
+    assert([[EACRowID(@"spotify:track:1111111111111111111111") description] isEqual:known]);
+    assert([EACRowID(@"https://open.spotify.com/track/1111111111111111111111?si=x") isEqual:known]);
+    assert(!EACRowID(@"spotify:track:11111111111111111111112"));
+    assert(!EACRowID(@"spotify:album:1111111111111111111111"));
     assert(![c lookup:nil title:@"Песня" artists:@[@"Другой"]]);
 }
 
@@ -60,6 +71,17 @@ int main(void) {
     @autoreleasepool {
         checkLookup();
         checkFeed();
+        EACMatchCount *count = [[EACMatchCount alloc] initWithTotal:3];
+        assert([count.caption isEqual:@"E  …"]);
+        [count record:1 matched:YES];
+        [count record:1 matched:YES];
+        [count record:4 matched:YES];
+        assert(count.checked == 1 && count.matched == 1 && [count.caption isEqual:@"E  ≥1"]);
+        [count record:0 matched:NO];
+        [count record:2 matched:YES];
+        assert([count.caption isEqual:@"E  2"]);
+        [count record:1 matched:NO];
+        assert([count.caption isEqual:@"E  1"] && count.checked == 3);
         puts("Catalog lookup, ambiguity, source formats and URL checks passed");
     }
 }

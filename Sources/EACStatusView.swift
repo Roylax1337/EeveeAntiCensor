@@ -11,6 +11,9 @@ struct EACStatusView: View {
         if status.phase == EACConflict {
             return ("Установлена старая версия EAC", "exclamationmark.triangle.fill", .orange)
         }
+        if status.phase == EACSpotifyOnly {
+            return ("Только звук Spotify", "music.note", .secondary)
+        }
         if status.catalogCount < 0 {
             return ("База недоступна", "exclamationmark.triangle.fill", .orange)
         }
@@ -52,7 +55,7 @@ struct EACStatusView: View {
                     .background(Circle().fill(item.color.opacity(0.14)))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("AntiCensor · №5").font(.headline)
+                    Text("AntiCensor · №6").font(.headline)
                     Text(verbatim: item.label).font(.subheadline).fixedSize(horizontal: false, vertical: true)
                     if status.catalogCount > 0 {
                         Text("В базе \(status.catalogCount)").font(.caption).foregroundColor(.secondary)
@@ -63,6 +66,20 @@ struct EACStatusView: View {
             .accessibilityElement(children: .combine)
             .onAppear(perform: refresh)
             .onReceive(updates) { _ in refresh() }
+
+            Picker("Источник звука", selection: Binding(
+                get: { status.phase != EACSpotifyOnly },
+                set: { enabled in
+                    EACSetReplacementEnabled(enabled)
+                    status.phase = enabled ? EACWaiting : EACSpotifyOnly
+                    refresh()
+                }
+            )) {
+                Text("Подмена").tag(true)
+                Text("Spotify").tag(false)
+            }
+            .pickerStyle(SegmentedPickerStyle())
+            .disabled(status.phase == EACConflict)
         }
     }
 }

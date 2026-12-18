@@ -14,6 +14,8 @@ swiftc -frontend -parse "${swift[@]}" "$k/KaraokeHooks.x.swift" "$k/KaraokePlayb
 swiftc -typecheck "${swift[@]}" -I "$c/EACBridge" - <<'SWIFT'
 import EACBridge
 func checkObserver(_ state: AnyObject, _ queue: AnyObject) {
+    EACStartUI()
+    EACSetReplacementEnabled(EACReplacementEnabled())
     EACObserveState(state)
     EACQueueChanged(queue)
 }

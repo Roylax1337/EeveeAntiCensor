@@ -68,10 +68,10 @@ int main(void) {
             memset(left, 0, sizeof left);
             memset(right, 0, sizeof right);
             bool ok = EACReplace(&s, left, right, N);
-            assert(ok == (j < 125));
+            assert(ok);
             if (ok) assert(fabsf(left[2] - pcm[2*(at+2)] / 65536.f) < 1e-5f);
         }
-        assert(!s.hits);
+        assert(s.hits == 4);
         s.cursor = Frames - N + 1;
         assert(!EACReplace(&s, left, right, N));
     }
@@ -80,9 +80,26 @@ int main(void) {
         fill(i*N);
         assert(EACReplace(&s, left, right, N) == (i >= 3));
     }
-    fill(40000);
-    assert(!EACReplace(&s, left, right, N));
-    assert(!s.hits);
+    // Force 3 seconds of a completely different edit across 0:12–0:13.
+    // The output cursor and locked level should be unaffected.
+    for (int i = 6; i < 1500; ++i) {
+        if (i < 1100) fill(i*N);
+        else if (i < 1400) fill(40000);
+        else fill(i*N);
+        if (i >= 700 && i < 1100) {
+            for (int j = 0; j < N; ++j) { left[j] *= .2f; right[j] *= .2f; }
+        }
+        assert(EACReplace(&s, left, right, N));
+        assert(s.cursor == (i+1)*N && fabsf(s.gain-.5f) < 1e-5f);
+        assert(fabsf(left[2]-pcm[2*(i*N+2)]/65536.f) < 1e-5f);
+        assert(fabsf(right[2]-pcm[2*(i*N+2)+1]/65536.f) < 1e-5f);
+    }
+    // A player seek installs fresh state. Do not copy until re-confirmed.
+    s = (EACSync){.pcm=pcm, .length=Frames, .rate=48000, .cursor=40000};
+    for (int i = 0; i < 4; ++i) {
+        fill(40000+i*N);
+        assert(EACReplace(&s, left, right, N) == (i == 3));
+    }
     assert(!EACReplace(&s, NULL, right, N));
     for (unsigned rate = 44100; rate <= 48000; rate += 3900) {
         EACSync warm = {.pcm=pcm, .length=Frames, .rate=rate, .warmStart=true};

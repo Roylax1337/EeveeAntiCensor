@@ -66,7 +66,7 @@ def stage(build, tree):
     (tree / "DEBIAN").mkdir()
     (tree / "DEBIAN/control").write_text("""Package: com.roylax1337.eac.feather
 Name: EeveeAntiCensor for Feather
-Version: 7.5.1-5
+Version: 7.5.1-6
 Architecture: iphoneos-arm64
 Maintainer: Roylax1337
 Description: Eevee 7.5.1 with AntiCensor and sideload dependencies for Feather
@@ -114,7 +114,7 @@ def verify_macho(tree):
 
 
 def package(build):
-    target = build / "verified/EeveeAntiCensor-Feather-005.deb"
+    target = build / "verified/EeveeAntiCensor-Feather-006.deb"
     with tempfile.TemporaryDirectory() as temp:
         tree = Path(temp) / "payload"
         stage(build, tree)

@@ -5,3 +5,6 @@
 bool EACReady(void);
 bool EACRender(float * _Nonnull * _Nonnull lanes, unsigned channels,
                unsigned frames, double rate);
+
+@class EACCatalog;
+void EACDisplayCatalog(EACCatalog * _Nonnull index);

@@ -29,7 +29,7 @@ enum {
 #define rateOf(hardware) ((hardware)->rate)
 
 static atomic_bool sg_engaged;
-static atomic_bool ready;
+static atomic_bool ready, spotifyOnly;
 static atomic_flag busy = ATOMIC_FLAG_INIT;
 static atomic_uint generation;
 static atomic_uint queueRevision;
@@ -73,7 +73,7 @@ static void check(unsigned bytes, bool floating, bool split, unsigned rate) {
         memcpy(before, storage, sizeof storage);
         int64_t previous = cursor.cursor;
         processInPlace(&out, NULL, &flags, N, &data);
-        if (step >= 4 && step < 104) {
+        if (step >= 4 && step <= 104) {
             for (int i = 0; i < N*2; ++i) {
                 float actual = readSample(&storage[split ? i%2 : 0], split ? i/2 : i,
                                           bytes, floating, 0);
@@ -144,6 +144,9 @@ static void routeAndQueue(void) {
     ++queueRevision;
     assert(!EACReady() && !EACRender(lanes, 2, N, 48000));
     installedOutput = outputRevision;
+    spotifyOnly = true;
+    assert(!EACReady() && !EACRender(lanes, 2, N, 48000) && cursor.cursor == 0);
+    spotifyOnly = false;
     interrupted = true;
     assert(!EACReady() && !EACRender(lanes, 2, N, 48000));
     interrupted = false;

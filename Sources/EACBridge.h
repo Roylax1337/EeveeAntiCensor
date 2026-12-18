@@ -5,7 +5,7 @@ void EACQueueChanged(id _Nonnull queue);
 typedef enum {
     EACWaiting, EACUnknownTrack, EACPaused, EACUnsupported, EACMissing,
     EACDownloading, EACDownloadFailed, EACDecodeFailed, EACWaitingAudio,
-    EACSyncing, EACReplacing, EACConflict
+    EACSyncing, EACReplacing, EACConflict, EACSpotifyOnly
 } EACPhase;
 
 typedef struct {
@@ -14,3 +14,6 @@ typedef struct {
 } EACStatus;
 
 void EACReadStatus(void (^ _Nonnull completion)(EACStatus status));
+void EACStartUI(void);
+_Bool EACReplacementEnabled(void);
+void EACSetReplacementEnabled(_Bool enabled);

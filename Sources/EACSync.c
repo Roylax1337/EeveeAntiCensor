@@ -128,7 +128,7 @@ static float verifiedGain(const int16_t *p, const float *l, const float *r, unsi
 }
 
 // Until the player confirms the new ID, require fresh stereo evidence in
-// every buffer. Never carry the current track's mute allowance into the next.
+// every buffer. The next item has not acquired its own lock yet.
 static bool boundary(EACSync *s, float *l, float *r, unsigned n) {
     unsigned tail = s->cursor < s->length ? (unsigned)(s->length - s->cursor) : 0;
     unsigned head = n - tail;
@@ -175,12 +175,29 @@ static bool boundary(EACSync *s, float *l, float *r, unsigned n) {
     return tail >= 64 || head >= 64;
 }
 
+static bool copyLocked(const EACSync *s, int64_t at, float *left, float *right, unsigned n) {
+    const int16_t *p = s->pcm + 2 * at;
+    float scale = s->gain / 32768;
+    for (unsigned i = 0; i < n; ++i) {
+        left[i] = p[2 * i] * scale;
+        right[i] = p[2 * i + 1] * scale;
+    }
+    return true;
+}
+
 bool EACReplace(EACSync *s, float *left, float *right, unsigned n) {
     if (!s || !s->pcm || !left || !right || n < 64 || n > 8192 ||
         (s->rate != 44100 && s->rate != 48000) || s->length < n ||
         s->cursor < 0) return false;
-    if (s->cursor > s->length - n && s->hits == 4 && s->next)
-        return boundary(s, left, right, n);
+    // A confirmed track advances on rendered frames. Vocals, bass, edits
+    // and gain differences must not punch holes in the replacement.
+    if (s->hits == 4) {
+        if (s->cursor > s->length - n)
+            return s->next && boundary(s, left, right, n);
+        int64_t from = s->cursor;
+        s->cursor += n;
+        return copyLocked(s, from, left, right, n);
+    }
     if (s->cursor > s->length &&
         (!s->marks || s->hits || s->cursor - s->length > 8 * s->rate)) return false;
     int64_t at = s->cursor;
@@ -229,28 +246,13 @@ bool EACReplace(EACSync *s, float *left, float *right, unsigned n) {
     if (confidence >= .91f && gain > .05f && gain < 4.f) {
         fast = fast && gain <= 1 && alignedStart(s->pcm + 2 * at, left, right, n, gain);
         s->cursor = at + n;
-        s->weak = 0;
         s->sweep = 0;
         gain = fminf(1, gain);
-        s->gain = s->hits ? .95f * s->gain + .05f * gain : gain;
-        if (fast) s->hits = 4;
-        if (s->hits < 4) ++s->hits;
+        s->gain = s->hits ? s->gain + (gain - s->gain) / (s->hits + 1) : gain;
+        s->hits = fast ? 4 : s->hits + 1;
         if (s->hits < 4) return false;
-    } else {
-        // Only bridge a short edit after lock. Hardware silence is separately
-        // excluded by the host. A different loud signal cancels immediately.
-        s->weak += n;
-        if (s->hits < 4 || s->weak > s->rate * 5 / 4 ||
-            (energy > 1e-5f && confidence < .22f)) {
-            s->hits = 0;
-            return false;
-        }
+        return copyLocked(s, at, left, right, n);
     }
-    const int16_t *p = s->pcm + 2 * at;
-    float scale = s->gain / 32768;
-    for (unsigned i = 0; i < n; ++i) {
-        left[i] = p[2 * i] * scale;
-        right[i] = p[2 * i + 1] * scale;
-    }
-    return true;
+    s->hits = 0;
+    return false;
 }

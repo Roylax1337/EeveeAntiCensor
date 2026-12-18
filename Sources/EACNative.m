@@ -18,7 +18,8 @@
 // The audio callback never waits or touches Objective-C objects. Only the
 // serial worker installs or releases PCM. It can wait for an in-flight render.
 static atomic_flag busy = ATOMIC_FLAG_INIT;
-static atomic_bool ready;
+static atomic_bool ready, spotifyOnly;
+static NSString *const modeKey = @"EACSpotifyOnly";
 static atomic_uint generation;
 static atomic_uint queueRevision;
 static atomic_uint outputRevision, installedOutput;
@@ -34,7 +35,7 @@ static EACSync cursor;
 static atomic_uint_fast64_t renderStamp;
 
 bool EACReady(void) {
-    return atomic_load(&ready) && !atomic_load(&interrupted) &&
+    return atomic_load(&ready) && !atomic_load(&spotifyOnly) && !atomic_load(&interrupted) &&
            atomic_load(&installedOutput) == atomic_load(&outputRevision);
 }
 
@@ -62,7 +63,7 @@ static void install(EACDecodedTrack *track, unsigned rate, double seconds, unsig
     installed = tag;
     atomic_store(&installedOutput, activeOutput);
     atomic_flag_clear(&busy);
-    atomic_store(&ready, track != nil && tag == atomic_load(&generation));
+    atomic_store(&ready, track != nil && !atomic_load(&spotifyOnly) && tag == atomic_load(&generation));
 }
 
 static void stagePreview(NSData *pcm, unsigned rate, unsigned tag, unsigned revision) {
@@ -242,7 +243,7 @@ static BOOL cacheAudio(NSURL *tmp, NSURL *local) {
 }
 
 static void prepare(NSString *key) {
-    if (!key || !([current isEqual:key] || [upcoming isEqual:key])) return;
+    if (atomic_load(&spotifyOnly) || !key || !([current isEqual:key] || [upcoming isEqual:key])) return;
     NSURL *url = [current isEqual:key] ? currentLink : upcomingLink;
     NSURL *local = source(url.lastPathComponent);
     if (!local || !folder) return;
@@ -334,6 +335,7 @@ static void fetchDocuments(NSDictionary<NSString *, NSString *> *paths,
 static void publish(EACCatalog *index) {
     dispatch_async(work, ^{
         catalog = index;
+        dispatch_async(dispatch_get_main_queue(), ^{ EACDisplayCatalog(index); });
         updateLinks();
         if (playing && !EACReady()) prepare(current);
         if (![current isEqual:upcoming]) prepare(upcoming);
@@ -458,6 +460,7 @@ static void outputEvent(OutputEvent event) {
 static void initialize(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        atomic_store(&spotifyOnly, [NSUserDefaults.standardUserDefaults boolForKey:modeKey]);
         work = dispatch_queue_create("com.roylax1337.eac.native", DISPATCH_QUEUE_SERIAL);
         dispatch_async(work, ^{
             NSFileManager *fm = NSFileManager.defaultManager;
@@ -497,9 +500,32 @@ static void initialize(void) {
     });
 }
 
+bool EACReplacementEnabled(void) {
+    initialize();
+    return !atomic_load(&spotifyOnly);
+}
+
+// UI actions run on the main queue. Close the render gate immediately,
+// discard the old lock, then acquire a fresh one at the live playhead.
+void EACSetReplacementEnabled(bool enabled) {
+    initialize();
+    if (enabled == !atomic_load(&spotifyOnly)) return;
+    atomic_store(&ready, false);
+    atomic_store(&spotifyOnly, !enabled);
+    [NSUserDefaults.standardUserDefaults setBool:!enabled forKey:modeKey];
+    dispatch_async(work, ^{
+        install(nil, 0, 0, activeTag, false);
+        if (!enabled || atomic_load(&spotifyOnly)) return;
+        updateRate();
+        if (playing) prepare(current);
+        if (![current isEqual:upcoming]) prepare(upcoming);
+    });
+}
+
 // Read the worker's selection, never the prefetched track. No UI work,
 // allocation or dispatch from EACRender.
 static EACPhase currentPhase(void) {
+    if (atomic_load(&spotifyOnly)) return EACSpotifyOnly;
     if (atomic_load(&interrupted)) return EACPaused;
     if (activeTag != atomic_load(&generation)) return EACWaiting;
     if (!playing) return playerPhase;
