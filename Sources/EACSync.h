@@ -13,9 +13,10 @@ typedef struct {
     float gain;
     bool warmStart;
     const int16_t *next;
-    unsigned nextFrames, revision;
+    unsigned nextFrames, nextTrim, revision;
 } EACSync;
 
 unsigned EACLeadingSilence(const int16_t *pcm, int64_t frames, unsigned rate);
+unsigned EACQuietIntro(const int16_t *pcm, int64_t frames, unsigned rate);
 void EACIndex(const int16_t *pcm, int64_t frames, uint32_t *marks);
 bool EACReplace(EACSync *s, float *left, float *right, unsigned frames);

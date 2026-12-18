@@ -61,6 +61,7 @@ static void install(EACDecodedTrack *track, unsigned rate, double seconds, unsig
 static void stagePreview(NSData *pcm, unsigned rate, unsigned tag, unsigned revision) {
     // Keep at most 250 ms alive independently of NSCache eviction.
     NSUInteger start = 4 * EACLeadingSilence(pcm.bytes, pcm.length / 4, rate);
+    unsigned quiet = EACQuietIntro(pcm.bytes, pcm.length / 4, rate);
     NSData *prefix = [pcm subdataWithRange:NSMakeRange(start, MIN(pcm.length - start, rate))];
     while (atomic_flag_test_and_set(&busy)) [NSThread sleepForTimeInterval:.001];
     if (tag == installed && tag == atomic_load(&generation) && rate == cursor.rate &&
@@ -68,6 +69,7 @@ static void stagePreview(NSData *pcm, unsigned rate, unsigned tag, unsigned revi
         preview = prefix;
         cursor.next = preview.bytes;
         cursor.nextFrames = (unsigned)(preview.length / 4);
+        cursor.nextTrim = quiet > start / 4 ? quiet - (unsigned)(start / 4) : 0;
         cursor.revision = revision;
     }
     atomic_flag_clear(&busy);

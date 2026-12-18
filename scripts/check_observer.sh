@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Type-check the actual observer and tracker in isolation, without linking an app.
+set -euo pipefail
+root=$(cd "${1:?Usage: bash scripts/check_observer.sh STAGED_EEVEE_ROOT}" && pwd)
+sdk=${IOS_SDK:-$(xcrun --sdk iphoneos --show-sdk-path)}
+src="$root/Sources/EeveeSpotify"
+c="$root/Sources/EeveeSpotifyC"
+out="$root/.eac-observer"
+mkdir -p "$out"
+flags=(-target arm64-apple-ios14.0 -sdk "$sdk" -module-cache-path "$root/.eac-cache")
+if [[ $(uname -s) == Linux ]]; then
+    # The Linux toolchain's Dispatch module otherwise shadows the SDK's module.
+    # Expose only compiler resources and the official Swift API notes.
+    resources="$out/resources"
+    mkdir -p "$resources/apinotes"
+    swiftlib=$(swiftc -print-target-info | python3 -c 'import json,sys; print(json.load(sys.stdin)["paths"]["runtimeResourcePath"])')
+    for dir in clang shims; do
+        ln -sfnT "$swiftlib/$dir" "$resources/$dir"
+    done
+    notes="$resources/apinotes/Dispatch.apinotes"
+    if [[ ! -s "$notes" ]]; then
+        curl -fsSL --max-time 30 'https://raw.githubusercontent.com/swiftlang/swift/swift-6.2.3-RELEASE/apinotes/Dispatch.apinotes' -o "$notes.tmp"
+        mv "$notes.tmp" "$notes"
+    fi
+    echo "b354c48b4da0c515870e9e1c5280b0cb62e7cdb1302b91957048c17ff657481a  $notes" | sha256sum -c -
+    flags+=(-resource-dir "$resources")
+fi
+# Only logging, lyrics and gesture dependencies are stubs. The playback
+# observer, tracker, Spotify protocols and EAC bridge are the staged sources.
+cat > "$out/Observer.swift" <<'SWIFT'
+import Foundation
+import EeveeSpotifyC
+import EACBridge
+func publishSavedLyrics(trackId: String) {}
+func writeDebugLog(_ message: String) {}
+func karaokeDumpClassMethods(_ label: String, of object: AnyObject?) {}
+final class KaraokeLyricsStore {
+    static let shared = KaraokeLyricsStore()
+    func notify() {}
+}
+final class KaraokeGestureTrigger {
+    static let shared = KaraokeGestureTrigger()
+    func attachIfNeeded() {}
+}
+SWIFT
+sed -n '/^@objc final class EeveeKaraokeObserver:/,/^}/p' "$src/Karaoke/KaraokeHooks.x.swift" >> "$out/Observer.swift"
+grep -q 'EACQueueChanged(queue)' "$out/Observer.swift"
+grep -q 'EACObserveState(state)' "$src/Karaoke/KaraokePlaybackTracker.swift"
+swiftc "${flags[@]}" -typecheck -I "$c/EACBridge" -I "$c/include" \
+    "$out/Observer.swift" "$src/Karaoke/KaraokePlaybackTracker.swift" \
+    "$src/Lyrics/Models/Headers/SPTPlayerTrack.swift" "$src/Shared/Models/Headers/SPTURL.swift"
+echo "Swift observer and playback tracker type check passed"

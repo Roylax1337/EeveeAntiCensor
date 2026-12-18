@@ -25,6 +25,17 @@ unsigned EACLeadingSilence(const int16_t *pcm, int64_t frames, unsigned rate) {
     return 0;
 }
 
+// A second candidate for low-level codec noise below roughly -72 dBFS.
+// Keep the full signal available until the incoming audio confirms the cut.
+unsigned EACQuietIntro(const int16_t *pcm, int64_t frames, unsigned rate) {
+    if (!pcm || (rate != 44100 && rate != 48000)) return 0;
+    for (unsigned i = 0; i < frames && i <= rate / 10; ++i) {
+        int l = pcm[2*i], r = pcm[2*i+1];
+        if (l > 8 || l < -8 || r > 8 || r < -8) return i;
+    }
+    return 0;
+}
+
 static float score(const EACSync *s, int64_t at, const unsigned *indices,
                    const float *input, float energy, float *gain) {
     float xy = 0, yy = 0;
@@ -103,6 +114,19 @@ static bool alignedStart(const int16_t *p, const float *left, const float *right
     return true;
 }
 
+static float verifiedGain(const int16_t *p, const float *l, const float *r, unsigned n) {
+    float xy = 0, yy = 0, variation = 0;
+    for (unsigned i = 0; i < n; ++i) {
+        float a = p[2*i] / 32768.f, b = p[2*i+1] / 32768.f;
+        xy += a*l[i] + b*r[i];
+        yy += a*a + b*b;
+        if (i) variation += fabsf(l[i]-l[i-1]) + fabsf(r[i]-r[i-1]);
+    }
+    float gain = yy > 1e-5f ? xy / yy : 0;
+    return gain > .05f && gain <= 1.f && variation > .01f &&
+           alignedStart(p, l, r, n, gain) ? gain : 0;
+}
+
 // Until the player confirms the new ID, require fresh stereo evidence in
 // every buffer. Never carry the current track's mute allowance into the next.
 static bool boundary(EACSync *s, float *l, float *r, unsigned n) {
@@ -117,16 +141,18 @@ static bool boundary(EACSync *s, float *l, float *r, unsigned n) {
     const int16_t *p = s->next + 2*offset;
     float gain = 0;
     if (head >= 64) {
-        float xy = 0, yy = 0, variation = 0;
-        for (unsigned i = 0; i < head; ++i) {
-            float a = p[2*i] / 32768.f, b = p[2*i+1] / 32768.f;
-            xy += a*l[tail+i] + b*r[tail+i];
-            yy += a*a + b*b;
-            if (i) variation += fabsf(l[tail+i]-l[tail+i-1]) + fabsf(r[tail+i]-r[tail+i-1]);
+        gain = verifiedGain(p, l+tail, r+tail, head);
+        unsigned skip = s->nextTrim;
+        s->nextTrim = 0;
+        if (!gain && skip && skip <= s->nextFrames - offset - head) {
+            gain = verifiedGain(p + 2*skip, l+tail, r+tail, head);
+            if (gain) {
+                s->next += 2*skip;
+                s->nextFrames -= skip;
+                p += 2*skip;
+            }
         }
-        gain = yy > 1e-5f ? xy / yy : 0;
-        if (!(gain > .05f && gain <= 1.f && variation > .01f &&
-              alignedStart(p, l+tail, r+tail, head, gain))) {
+        if (!gain) {
             s->hits = 0;
             return false;
         }

@@ -44,6 +44,8 @@ def stage(root):
     replace(tracker, "import Foundation", "import Foundation\nimport EACBridge")
     marker = "func processStateChange(state: AnyObject) {"
     replace(tracker, marker, marker + "\n        EACObserveState(state)")
+    replace(tracker, 'obj.responds(to: Selector("URI"))',
+            'obj.responds(to: #selector(SPTPlayerTrack.URI))')
     engine = c / "SpeedPitch/SpeedPitchEngine.m"
     marker = '#import "TimePitch.h"'
     replace(engine, marker, marker + '\n#import "../EAC/EACNative.h"')

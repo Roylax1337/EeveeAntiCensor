@@ -84,17 +84,22 @@ static void check(unsigned bytes, bool floating, bool split, unsigned rate) {
     }
 }
 
-static void transition(unsigned rate, unsigned cut, bool stale, bool wrong, unsigned pad) {
+static void transition(unsigned rate, unsigned cut, bool stale, bool wrong, unsigned pad, bool noisy) {
     float l[N], r[N], *lanes[] = {l, r};
     const int16_t *next = pcm + 20*N;
     int16_t file[2*(4801+2*N)] = {0};
     memcpy(file + 2*pad, next, 4*N*sizeof(*file));
+    if (noisy) {
+        for (unsigned i = 0; i < 2 * pad; ++i) file[i] = i%2 ? -7 : 6;
+    }
+    unsigned trim = EACQuietIntro(file, pad + 2*N, rate);
     unsigned skip = EACLeadingSilence(file, pad + 2*N, rate);
-    assert(skip == (pad <= rate/10 ? pad : 0));
+    assert(skip == (!noisy && pad <= rate/10 ? pad : 0));
+    assert(trim == (pad <= rate/10 ? pad : 0));
     ready = true;
     installed = ++generation;
     cursor = (EACSync){.pcm=pcm, .length=N+cut, .cursor=N, .rate=rate,
-                       .hits=4, .gain=.5f, .next=file + 2*skip, .nextFrames=2*N,
+                       .hits=4, .gain=.5f, .next=file + 2*skip, .nextFrames=2*N+pad-skip, .nextTrim=trim-skip,
                        .revision=++queueRevision};
     if (stale) ++queueRevision;
     for (unsigned i = 0; i < N; ++i) {
@@ -161,14 +166,18 @@ int main(void) {
         check(4, true, i%2, rate);
     }
     for (unsigned rate = 44100; rate <= 48000; rate += 3900) {
-        for (unsigned cut = 0; cut < N; ++cut) transition(rate, cut, false, false, 0);
-        transition(rate, 240, true, false, 0);
-        transition(rate, 240, false, true, 0);
-        transition(rate, 240, false, false, 1);
-        transition(rate, 240, false, false, 1152);
-        transition(rate, 240, false, false, rate/10);
-        transition(rate, 240, false, false, rate/10+1);
-        transition(rate, 240, false, true, 1152);
+        for (unsigned cut = 0; cut < N; ++cut) transition(rate, cut, false, false, 0, false);
+        transition(rate, 240, true, false, 0, false);
+        transition(rate, 240, false, true, 0, false);
+        transition(rate, 240, false, false, 1, false);
+        transition(rate, 240, false, false, 1152, false);
+        transition(rate, 240, false, false, rate/10, false);
+        transition(rate, 240, false, false, rate/10+1, false);
+        transition(rate, 240, false, true, 1152, false);
+        transition(rate, 240, false, false, 1152, true);
+        transition(rate, N-12, false, false, rate/10, true);
+        transition(rate, 240, false, true, 1152, true);
+        transition(rate, 240, false, false, rate/10+1, true);
         int16_t quiet[] = {0, 0, 0, 1, 0, 0};
         assert(EACLeadingSilence(quiet, 3, rate) == 1);
         assert(EACLeadingSilence(quiet, 1, rate) == 0);
