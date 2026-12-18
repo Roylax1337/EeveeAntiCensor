@@ -70,7 +70,7 @@ Version: 7.5.1-6
 Architecture: iphoneos-arm64
 Maintainer: Roylax1337
 Description: Eevee 7.5.1 with AntiCensor and sideload dependencies for Feather
-Homepage: https://github.com/Roylax1337/EeveeAntiCensor/tree/recovery-native
+Homepage: https://github.com/Roylax1337/EeveeAntiCensor
 """)
     # Do not let a restrictive build-host umask make the deb unreadable.
     executables = set(binaries(tree))

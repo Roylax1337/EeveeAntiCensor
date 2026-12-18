@@ -1,15 +1,12 @@
-name: EeveeAntiCensor native 003
+name: EeveeAntiCensor Feather
 on:
-  push:
-    branches: [recovery-native]
-    paths: ['.github/workflows/eac-native-003.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 
 jobs:
   package:
-    # Only the authorized push from the prepared source revision can build.
-    if: github.repository_id == '1495111744' && github.event.repository.visibility == 'public' && github.event.before == '30c9d6c18d049a1d089f3af751b3257c05f55635' && github.run_attempt == 1
+    if: github.repository_id == '1495111744' && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main'
     runs-on: macos-26
     timeout-minutes: 20
     env:
@@ -37,9 +34,9 @@ jobs:
       - name: Upload verified package and checksum
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: EeveeAntiCensor-native-003
+          name: EeveeAntiCensor-Feather-006
           if-no-files-found: error
           retention-days: 3
           path: |
-            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-native.deb
-            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-native.deb.sha256
+            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-Feather-006.deb
+            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-Feather-006.deb.sha256
