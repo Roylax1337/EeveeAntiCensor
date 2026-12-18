@@ -52,7 +52,7 @@ struct EACStatusView: View {
                     .background(Circle().fill(item.color.opacity(0.14)))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("AntiCensor · №4").font(.headline)
+                    Text("AntiCensor · №5").font(.headline)
                     Text(verbatim: item.label).font(.subheadline).fixedSize(horizontal: false, vertical: true)
                     if status.catalogCount > 0 {
                         Text("В базе \(status.catalogCount)").font(.caption).foregroundColor(.secondary)

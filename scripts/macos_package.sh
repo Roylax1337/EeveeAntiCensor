@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Private build only. Writes a fresh work tree and verified package under OUT.
+# Writes a fresh work tree and verified packages under OUT.
 set -euo pipefail
 out=${1:?Usage: bash scripts/macos_package.sh NEW_OUTPUT_DIR}
 if [[ $(uname -s) != Darwin ]]; then
@@ -35,3 +35,9 @@ gmake package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
 debs=(packages/*.deb)
 [[ ${#debs[@]} == 1 && -s "${debs[0]}" ]] || { echo 'Expected exactly one package' >&2; exit 1; }
 python3 "$project/scripts/verify_package.py" "${debs[0]}" "$out/verified"
+
+# Build the same compatibility module as the upstream patched IPA target.
+# Feather will perform the final app signing with the user's own profile.
+bash Tools/build-zxpi.sh
+ldid -S packages/zxPluginsInject.dylib
+python3 "$project/scripts/feather_package.py" "$out"

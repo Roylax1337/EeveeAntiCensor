@@ -34,8 +34,17 @@ def stage(root):
     for flags in ("SWIFTFLAGS", "CFLAGS"):
         marker = f"EeveeSpotify_{flags} = "
         replace(mk, marker, marker + "-ISources/EeveeSpotifyC/EACBridge ")
+    # Feather installs the dependencies inside the app. Theos rootless
+    # otherwise emits only jailbreak locations in the tweak's LC_RPATH.
     replace(mk, "EeveeSpotify_FRAMEWORKS = AudioToolbox",
-            "EeveeSpotify_FRAMEWORKS = AudioToolbox AVFoundation")
+            "EeveeSpotify_FRAMEWORKS = AudioToolbox AVFoundation\n"
+            "EeveeSpotify_LDFLAGS += -Xlinker -rpath -Xlinker @executable_path/Frameworks")
+    # A standalone metallib next to a dylib is ignored by Feather.
+    replace(k / "KaraokeMetalBackgroundView.swift",
+            'let metallibPath = "/Library/MobileSubstrate/DynamicLibraries/KaraokeBackgroundShader.metallib"',
+            'let metallibPath = Bundle.main.path(forResource: "KaraokeBackgroundShader", '
+            'ofType: "metallib", inDirectory: "EeveeSpotify.bundle")\n'
+            '            ?? "/Library/MobileSubstrate/DynamicLibraries/KaraokeBackgroundShader.metallib"')
     settings = root / "Sources/EeveeSpotify/Settings/Views"
     shutil.copyfile(ROOT / "Sources/EACStatusView.swift", settings / "EACStatusView.swift")
     replace(settings / "EeveeSettingsView.swift", "            EeveeSettingsVersionView()",
