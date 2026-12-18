@@ -8,3 +8,4 @@ bool EACRender(float * _Nonnull * _Nonnull lanes, unsigned channels,
 
 @class EACCatalog;
 void EACDisplayCatalog(EACCatalog * _Nonnull index);
+void EACDisplayMatch(EACCatalog * _Nonnull index, NSString * _Nonnull sid);

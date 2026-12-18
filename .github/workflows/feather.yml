@@ -34,9 +34,9 @@ jobs:
       - name: Upload verified package and checksum
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: EeveeAntiCensor-Feather-007
+          name: EeveeAntiCensor-Feather-008
           if-no-files-found: error
           retention-days: 3
           path: |
-            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-Feather-007.deb
-            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-Feather-007.deb.sha256
+            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-Feather-008.deb
+            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-Feather-008.deb.sha256

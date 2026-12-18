@@ -1,5 +1,7 @@
 """Pack the verified Eevee build and its sideload dependencies for Feather."""
 import hashlib
+import os
+from datetime import datetime, timezone
 from pathlib import Path
 import plistlib
 import shutil
@@ -62,11 +64,20 @@ def stage(build, tree):
     shutil.copyfile(build / "swift-protobuf/LICENSE.txt", notices / "SwiftProtobuf.txt")
     header = (staged / "modules/fishhook/fishhook.c").read_text().split("#include", 1)[0]
     (notices / "fishhook.txt").write_text(header)
+    revision = os.environ.get("GITHUB_SHA", "main")
+    source = "https://github.com/Roylax1337/EeveeAntiCensor/tree/" + revision
+    (notices / "Sources.txt").write_text(
+        f"EeveeAntiCensor for Feather, built {datetime.now(timezone.utc).date()} UTC\n"
+        "Modified EeveeSpotify 7.5.1 (GNU GPL v3, see Eevee.txt): "
+        "AntiCensor audio processing, queue observer, player UI and settings.\n"
+        f"Changes and build scripts: {source}\n"
+        f"Upstream sources and build instructions: {source}/docs/BUILD.md\n"
+    )
 
     (tree / "DEBIAN").mkdir()
     (tree / "DEBIAN/control").write_text("""Package: com.roylax1337.eac.feather
 Name: EeveeAntiCensor for Feather
-Version: 7.5.1-7
+Version: 7.5.1-8
 Architecture: iphoneos-arm64
 Maintainer: Roylax1337
 Description: Eevee 7.5.1 with AntiCensor and sideload dependencies for Feather
@@ -87,6 +98,14 @@ def binaries(tree):
 
 
 def verify_layout(tree):
+    # Check the unpacked product too, including files copied into Eevee's bundle.
+    blocked = {".ipa", ".app", ".appex", ".p12", ".pfx", ".mobileprovision", ".provisionprofile",
+               ".pem", ".key", ".cer", ".mp3", ".m4a", ".flac", ".wav", ".zip", ".deb"}
+    for path in tree.rglob("*"):
+        require(not path.is_symlink() and path.suffix.lower() not in blocked, f"Unexpected file: {path}")
+    for notice in ("Eevee", "SwiftProtobuf", "Orion", "fishhook", "Sources"):
+        path = tree / BUNDLE / "Licenses" / (notice + ".txt")
+        require(path.is_file() and path.stat().st_size, f"Missing notice: {notice}")
     # Match the locations Feather's TweakHandler actually enumerates.
     require({p.name for p in (tree / DYLIB).glob("*.dylib")} == set(TWEAKS), "Wrong tweaks")
     require({p.stem for p in (tree / FRAMEWORKS).glob("*.framework")} == set(FRAMEWORK_NAMES),
@@ -114,7 +133,7 @@ def verify_macho(tree):
 
 
 def package(build):
-    target = build / "verified/EeveeAntiCensor-Feather-007.deb"
+    target = build / "verified/EeveeAntiCensor-Feather-008.deb"
     with tempfile.TemporaryDirectory() as temp:
         tree = Path(temp) / "payload"
         stage(build, tree)

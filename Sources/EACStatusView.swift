@@ -74,10 +74,15 @@ struct EACStatusView: View {
                     .disabled(status.phase == EACConflict)
             }
 
-            Section(header: Text("Состояние"), footer: Text("AntiCensor · №7")) {
+            Section(header: Text("Состояние"), footer: Text("AntiCensor · №8")) {
                 SettingsLabel(title: item.label, icon: item.icon, color: item.color)
-                SettingsLabel(title: "Каталог", subtitle: catalogLabel,
-                              icon: "music.note.list", color: .purple)
+                if let catalog = URL(string: "https://github.com/Kochan29k/spotify-anticensor-addons/tree/main/data") {
+                    Link(destination: catalog) {
+                        SettingsLabel(title: "Каталог", subtitle: catalogLabel,
+                                      icon: "music.note.list", color: .purple, chevron: true)
+                    }
+                    .accessibilityHint("Открыть базу треков на GitHub")
+                }
             }
         }
         .eeveeSettingsStyle()

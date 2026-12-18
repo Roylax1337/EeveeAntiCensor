@@ -148,16 +148,14 @@ static BOOL fits(NSString *name, NSArray *parts) {
         if (!line.length || line.length > 512 || [line isEqual:@"E"] || [line isEqual:@"•"]) continue;
         for (NSString *piece in [line componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
             NSString *part = [piece stringByTrimmingCharactersInSet:space];
-            if (part.length && ![parts containsObject:part]) [parts addObject:part];
+            if (part.length && ![part isEqual:@"E"] && ![parts containsObject:part]) [parts addObject:part];
             if (parts.count > 16) return nil;
         }
     }
     if (parts.count == 1) {
         // VoiceOver can expose a single "title, artist" label.
         NSString *only = parts.firstObject;
-        NSRange sep = [only rangeOfString:@", "];
-        if (sep.location == NSNotFound) sep = [only rangeOfString:@" • "];
-        if (sep.location == NSNotFound) sep = [only rangeOfString:@" · "];
+        NSRange sep = [only rangeOfString:@",\\s+|\\s+[•·‧]\\s+" options:NSRegularExpressionSearch];
         if (sep.location == NSNotFound) return nil;
         parts = [@[[only substringToIndex:sep.location], [only substringFromIndex:NSMaxRange(sep)]] mutableCopy];
     }
@@ -166,14 +164,22 @@ static BOOL fits(NSString *name, NSArray *parts) {
     NSMutableArray *artists = [NSMutableArray array];
     for (NSUInteger i = 1; i < parts.count; ++i) {
         NSString *line = [parts objectAtIndex:i];
-        if ([line hasPrefix:@"E "]) line = [line substringFromIndex:2];
+        if ([line hasPrefix:@"E "] || [line hasPrefix:@"E\u00a0"]) line = [line substringFromIndex:2];
         for (NSString *group in [line componentsSeparatedByCharactersInSet:
-                [NSCharacterSet characterSetWithCharactersInString:@"•·‧"]]) {
+                [NSCharacterSet characterSetWithCharactersInString:@"•·‧∙⋅"]]) {
             [artists addObject:group];
-            [artists addObjectsFromArray:[group componentsSeparatedByString:@", "]];
+            [artists addObjectsFromArray:[group componentsSeparatedByCharactersInSet:
+                [NSCharacterSet characterSetWithCharactersInString:@",;&"]]];
         }
     }
-    return [self lookupTitle:title artists:artists];
+    NSURL *result = [self lookupTitle:title artists:artists];
+    // Some Spotify list views append a featured artist to the track title.
+    // Keep version names (remixes, live cuts) and the artist requirement.
+    if (result || (![title containsString:@"("] && ![title containsString:@"["])) return result;
+    NSRange credit = [title rangeOfString:@"(?i)\\s+[\\[(](?:feat|ft)\\.?\\s+[^\\])]+[\\])]$"
+                                 options:NSRegularExpressionSearch];
+    if (credit.location == NSNotFound) return nil;
+    return [self lookupTitle:[title substringToIndex:credit.location] artists:artists];
 }
 @end
 
@@ -238,29 +244,3 @@ NSArray *EACCommunityRows(NSString *readme, NSDictionary *manifest, BOOL html) {
     }
     return result;
 }
-
-@implementation EACMatchCount
-- (instancetype)initWithTotal:(NSUInteger)total {
-    self = [super init];
-    if (self) {
-        _total = total;
-        _seen = [NSMutableIndexSet new];
-        _matches = [NSMutableIndexSet new];
-    }
-    return self;
-}
-- (void)record:(NSUInteger)row matched:(BOOL)matched {
-    if (row >= _total) return;
-    [_seen addIndex:row];
-    if (matched) [_matches addIndex:row];
-    else [_matches removeIndex:row];
-}
-- (BOOL)seenRow:(NSUInteger)row { return [_seen containsIndex:row]; }
-- (NSUInteger)checked { return _seen.count; }
-- (NSUInteger)matched { return _matches.count; }
-- (NSString *)caption {
-    if (!_seen.count) return @"E  …";
-    return [NSString stringWithFormat:@"E  %@%lu", _seen.count == _total ? @"" : @"≥",
-            (unsigned long)_matches.count];
-}
-@end

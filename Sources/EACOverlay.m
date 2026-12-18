@@ -13,6 +13,10 @@ void EACDisplayCatalog(EACCatalog *index) {
     rowMatches.countLimit = 1024;
 }
 
+void EACDisplayMatch(EACCatalog *index, NSString *sid) {
+    if (index == indexForUI && sid.length == 22) [rowMatches setObject:@YES forKey:sid];
+}
+
 @interface EACBadge : UILabel
 @end
 @implementation EACBadge
@@ -89,17 +93,12 @@ static NSString *labelText(UIView *v) {
     return stringValue(text) ?: stringValue(v.accessibilityLabel);
 }
 
-static BOOL likedTitle(NSString *s) {
-    if (!s.length) return NO;
-    return [@[@"liked songs", @"любимые треки", @"любимые песни", @"мне нравится",
-              @"понравившиеся", @"тебе понравилось", @"вподобані пісні"] containsObject:s.lowercaseString];
-}
-
 static NSString *modelID(id model) {
     id uri = stringValue(model) ?: property(model, @"URI") ?: property(model, @"uri") ?: property(model, @"trackURI");
     NSString *sid = EACRowID(stringValue(uri) ?: stringValue(property(uri, @"absoluteString")));
     if (sid) return sid;
-    NSString *key = stringValue(property(model, @"trackIdentifier")) ?: stringValue(property(model, @"trackID"));
+    NSString *key = stringValue(property(model, @"trackIdentifier")) ?: stringValue(property(model, @"trackID"))
+        ?: stringValue(property(uri, @"spt_trackIdentifier"));
     return key.length == 22 ? EACRowID([@"spotify:track:" stringByAppendingString:key]) : nil;
 }
 
@@ -124,14 +123,27 @@ static id itemForCell(UIView *cell) {
     return nil;
 }
 
-static NSString *rowID(UIView *cell) {
-    NSString *sid = modelID(cell) ?: modelID(property(cell, @"track"));
-    if (sid) return sid;
+static NSString *rowID(UIView *cell, NSMutableArray *lines) {
     id model = property(cell, @"viewModel");
-    sid = modelID(model) ?: modelID(property(model, @"track"));
-    if (sid) return sid;
-    id item = itemForCell(cell);
-    return modelID(item) ?: modelID(property(item, @"track"));
+    id track = property(cell, @"track") ?: property(model, @"track");
+    NSString *sid = modelID(cell) ?: modelID(track) ?: modelID(model);
+    if (!sid || lines.count < 2) {
+        id item = itemForCell(cell);
+        id itemTrack = property(item, @"track") ?: item;
+        if (!sid) sid = modelID(itemTrack) ?: modelID(item);
+        if (!track) track = itemTrack;
+    }
+    // Compact rows may omit the artist or expose only the title to VoiceOver.
+    if (lines.count < 2) {
+        if (!track) track = model;
+        NSString *title = stringValue(property(track, @"trackTitle")) ?: stringValue(property(track, @"title"))
+            ?: stringValue(property(track, @"name"));
+        NSString *artist = stringValue(property(track, @"artistName")) ?: stringValue(property(track, @"artistTitle"))
+            ?: stringValue(property(track, @"subtitle"));
+        if (title && artist) [lines setArray:@[title, artist]];
+        else if (lines.count && artist) [lines addObject:artist];
+    }
+    return sid;
 }
 
 static BOOL skipRow(UIView *view) {
@@ -149,11 +161,37 @@ static BOOL skipRow(UIView *view) {
 @property(nonatomic, strong) EACBadge *marker;
 @property(nonatomic) BOOL matched;
 @property(nonatomic) BOOL pending;
+@property(nonatomic, weak) UIView *insetLabel;
+@property(nonatomic) CGRect originalFrame;
+@property(nonatomic) CGRect insetFrame;
+- (void)reserveSpaceIn:(UIView *)label;
+- (void)clear;
 @end
 @implementation EACRowState
+- (void)reserveSpaceIn:(UIView *)label {
+    UIView *previous = self.insetLabel;
+    // Restore only our own change. Spotify may already have re-laid out
+    // the row, for example during rotation or a cell reconfiguration.
+    if (previous && CGRectEqualToRect(previous.frame, self.insetFrame)) {
+        if (previous == label) return;
+        previous.frame = self.originalFrame;
+    }
+    self.insetLabel = label;
+    if (!label) return;
+    self.originalFrame = label.frame;
+    CGRect smaller = label.frame;
+    smaller.origin.x += 17;
+    smaller.size.width -= 17;
+    self.insetFrame = smaller;
+    label.frame = smaller;
+}
+- (void)clear {
+    [self reserveSpaceIn:nil];
+    [self.marker removeFromSuperview];
+}
 @end
 
-static char rowKey, likedKey;
+static char rowKey;
 static EACRowState *stateForRow(UIView *cell) {
     EACRowState *state = objc_getAssociatedObject(cell, &rowKey);
     if (!state) {
@@ -167,16 +205,16 @@ static BOOL rowSize(CGSize size) {
     return size.width >= 84 && size.height >= 30 && size.height <= 420;
 }
 
-static EACRowState *decorate(UIView *cell) {
+static void decorate(UIView *cell) {
     EACRowState *state = objc_getAssociatedObject(cell, &rowKey);
     if (!rowSize(cell.bounds.size) || !shown(cell)) {
-        [state.marker removeFromSuperview];
-        return nil;
+        [state clear];
+        return;
     }
     NSMutableArray *views = [NSMutableArray arrayWithObject:cell];
     NSMutableArray<UIView *> *labels = [NSMutableArray array];
     NSString *sid = nil;
-    CGRect art = CGRectZero;
+    CGRect art = CGRectZero, explicit = CGRectZero;
     CGFloat width = cell.bounds.size.width;
     BOOL card = cell.bounds.size.height > 138 || cell.bounds.size.height > .8 * width;
     BOOL trackRow = NO;
@@ -192,6 +230,13 @@ static EACRowState *decorate(UIView *cell) {
         BOOL media = [identifier isEqual:@"TrackRowElement.Media"] || [identifier isEqual:@"Artwork.Row.Library"];
         if ([identifier hasPrefix:@"TrackRowElement."]) trackRow = YES;
         CGSize size = v.bounds.size;
+        if (size.width >= 8 && size.width <= 21 && size.height >= 8 && size.height <= 21 &&
+            (named(v, "Explicit") || [identifier.lowercaseString containsString:@"explicit"] ||
+             [v.accessibilityLabel.lowercaseString isEqual:@"explicit"] ||
+             [v.accessibilityLabel isEqual:@"E"])) {
+            explicit = [v convertRect:v.bounds toView:cell];
+            continue;
+        }
         if (v != cell && size.width >= 24 && fabs(size.width-size.height) < 4 &&
             (media || [v isKindOfClass:UIImageView.class] || named(v, "Image") || named(v, "Artwork"))) {
             CGRect frame = [v convertRect:v.bounds toView:cell];
@@ -203,7 +248,6 @@ static EACRowState *decorate(UIView *cell) {
             [labels addObject:v];
         else [views addObjectsFromArray:v.subviews];
     }
-    if (!sid) sid = rowID(cell);
     [labels sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
         CGRect x = [a convertRect:a.bounds toView:cell], y = [b convertRect:b.bounds toView:cell];
         CGFloat d = CGRectGetMidY(x) - CGRectGetMidY(y);
@@ -211,11 +255,13 @@ static EACRowState *decorate(UIView *cell) {
         return d < 0 ? NSOrderedAscending : d > 0 ? NSOrderedDescending : NSOrderedSame;
     }];
     NSMutableArray *lines = [NSMutableArray array];
-    CGRect explicit = CGRectZero, first = CGRectZero, rank = CGRectZero;
+    CGRect first = CGRectZero, second = CGRectZero, rank = CGRectZero;
+    UIView *titleLabel = nil, *subtitle = nil;
     for (UIView *v in labels) {
         NSString *line = labelText(v);
         if (!line) continue;
-        CGRect frame = [v convertRect:v.bounds toView:cell];
+        CGRect frame = v == state.insetLabel && CGRectEqualToRect(v.frame, state.insetFrame) ?
+            [v.superview convertRect:state.originalFrame toView:cell] : [v convertRect:v.bounds toView:cell];
         if ([line isEqual:@"E"] && frame.size.width <= 20) { explicit = frame; continue; }
         if (CGRectGetMinX(frame) > width*.85 || !CGRectIntersectsRect(cell.bounds, frame)) continue;
         if (!CGRectIsEmpty(art) && CGRectGetMinY(frame) < CGRectGetMaxY(art)-3 &&
@@ -226,17 +272,29 @@ static EACRowState *decorate(UIView *cell) {
             rank = frame;
             continue;
         }
-        if (!lines.count) first = frame;
+        if (!lines.count) {
+            first = frame;
+            titleLabel = v;
+        }
+        else if (!subtitle && CGRectGetMidY(frame) > CGRectGetMidY(first)+6 &&
+                 CGRectGetMinX(frame) >= CGRectGetMinX(first)-4 &&
+                 CGRectGetMinX(frame) < CGRectGetMinX(first)+72) {
+            second = frame;
+            subtitle = v;
+            if ([line hasPrefix:@"E "] || [line hasPrefix:@"E\u00a0"])
+                explicit = CGRectMake(CGRectGetMinX(frame), CGRectGetMidY(frame)-7, 14, 14);
+        }
         if (![lines containsObject:line]) [lines addObject:line];
     }
+    if (!sid) sid = rowID(cell, lines);
     if (lines.count < 2) {
         NSString *spoken = stringValue(cell.accessibilityLabel);
         if ([spoken containsString:@", "] || [spoken containsString:@" • "] || [spoken containsString:@"\n"])
             [lines setArray:@[spoken]];
     }
     if ((!sid && !lines.count) || (card && !trackRow && !sid && CGRectIsEmpty(art))) {
-        [state.marker removeFromSuperview];
-        return nil;
+        [state clear];
+        return;
     }
     if (!state) state = stateForRow(cell);
     NSArray *signature = @[sid ?: @"", [lines copy]];
@@ -259,40 +317,44 @@ static EACRowState *decorate(UIView *cell) {
     } else if (sid && !state.matched && [rowMatches objectForKey:sid].boolValue) {
         state.matched = YES;
     }
-    if (!state.matched) { [state.marker removeFromSuperview]; return state; }
+    if (!state.matched) { [state clear]; return; }
     CGRect frame = CGRectZero;
-    if (!CGRectIsEmpty(art)) {
-        CGFloat side = card ? 18 : 15;
-        CGFloat inset = card ? 6 : 1;
-        frame = CGRectMake(CGRectGetMaxX(art)-side-inset, CGRectGetMaxY(art)-side-inset, side, side);
-    } else if (!CGRectIsEmpty(explicit)) {
-        frame = CGRectMake(CGRectGetMidX(explicit)-7, CGRectGetMidY(explicit)-7, 14, 14);
-    } else if (CGRectGetMinX(first) >= CGRectGetMaxX(rank)+17) {
+    UIView *inset = nil;
+    // Replace the native glyph in situ. For a plain subtitle reserve the
+    // same leading slot. Never put a second E on the artwork.
+    if (!CGRectIsEmpty(explicit)) {
+        CGFloat side = MAX(14, MIN(18, MAX(explicit.size.width, explicit.size.height)));
+        frame = CGRectMake(CGRectGetMidX(explicit)-side/2, CGRectGetMidY(explicit)-side/2, side, side);
+    } else if (subtitle && second.size.width >= 36 && CGAffineTransformIsIdentity(subtitle.transform)) {
+        inset = subtitle;
+        frame = CGRectMake(CGRectGetMinX(second), CGRectGetMidY(second)-7, 14, 14);
+    } else if (!CGRectIsEmpty(first) && CGRectGetMinX(first) >= MAX(CGRectGetMaxX(rank), CGRectGetMaxX(art))+17) {
         frame = CGRectMake(CGRectGetMinX(first)-17, CGRectGetMidY(first)-7, 14, 14);
     } else if (!CGRectIsEmpty(first) && CGRectGetMaxX(first)+56 <= width) {
         frame = CGRectMake(CGRectGetMaxX(first)+4, CGRectGetMidY(first)-7, 14, 14);
+    } else if (!subtitle && first.size.width >= 48 && CGAffineTransformIsIdentity(titleLabel.transform)) {
+        inset = titleLabel;
+        frame = CGRectMake(CGRectGetMinX(first), CGRectGetMidY(first)-7, 14, 14);
     }
     if (CGRectIsEmpty(frame) || !CGRectContainsRect(cell.bounds, frame)) {
-        [state.marker removeFromSuperview];
-        return state;
+        [state clear];
+        return;
     }
+    [state reserveSpaceIn:inset];
     if (!state.marker) {
         state.marker = badge(@"E");
         state.marker.backgroundColor = accent();
         state.marker.textColor = UIColor.blackColor;
     }
     place(state.marker, cell, frame);
-    return state;
 }
 
 void EACRowWillReuse(id row) {
     EACRowState *state = objc_getAssociatedObject(row, &rowKey);
     if (!state) return;
-    [state.marker removeFromSuperview];
+    [state clear];
     objc_setAssociatedObject(row, &rowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
-
-static void countRow(UIScrollView *list, UIView *cell, EACRowState *row);
 
 void EACRowLayout(id row) {
     UIView *cell = row;
@@ -315,142 +377,9 @@ void EACRowLayout(id row) {
             ![window.windowScene.session.role isEqual:UIWindowSceneSessionRoleApplication] ||
             UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
             skipRow(live)) return;
-        EACRowState *result = decorate(live);
-        if (!result) return;
-        for (UIView *parent = live.superview; parent; parent = parent.superview) {
-            if ([parent isKindOfClass:UITableView.class] || [parent isKindOfClass:UICollectionView.class]) {
-                countRow((UIScrollView *)parent, live, result);
-                break;
-            }
-        }
+        decorate(live);
     });
 }
-
-// A list can offer a complete local model, a diffable snapshot, or only
-// visible rows. Track progress separately from matches. Never equate an
-// opaque identifier or an unvisited row with a negative catalog result.
-@interface EACLikes : NSObject
-@property(nonatomic, weak) UIScrollView *list;
-@property(nonatomic, weak) EACCatalog *catalog;
-@property(nonatomic, weak) id source;
-@property(nonatomic) NSInteger total;
-@property(nonatomic, copy) NSArray<NSNumber *> *offsets;
-@property(nonatomic, strong) EACMatchCount *counter;
-@property(nonatomic, weak) UIView *title;
-@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *fingerprints;
-@property(nonatomic, copy) NSArray *items;
-@property(nonatomic) NSUInteger cursor;
-@property(nonatomic) BOOL attempted;
-@property(nonatomic, strong) EACBadge *label;
-@end
-
-@implementation EACLikes
-- (void)reset {
-    self.counter = [[EACMatchCount alloc] initWithTotal:self.total];
-    self.fingerprints = [NSMutableDictionary dictionary];
-    self.attempted = NO;
-    self.cursor = 0;
-    self.items = nil;
-}
-
-- (void)scan {
-    if (!self.list.window || self.catalog != indexForUI || !self.items ||
-        UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
-        self.items = nil;
-        self.attempted = NO;
-        self.cursor = 0;
-        return;
-    }
-    CFTimeInterval until = CACurrentMediaTime() + .002;
-    while (self.cursor < self.items.count) @autoreleasepool {
-        NSUInteger i = self.cursor++;
-        if (![self.counter seenRow:i]) {
-            id item = self.items[i];
-            id track = property(item, @"track") ?: item;
-            NSString *sid = modelID(track);
-            NSString *title = stringValue(property(track, @"trackTitle")) ?: stringValue(property(track, @"title")) ?:
-                              stringValue(property(track, @"name"));
-            NSString *artist = stringValue(property(track, @"artistName")) ?: stringValue(property(track, @"subtitle"));
-            NSMutableArray *lines = [NSMutableArray array];
-            if (title) [lines addObject:title];
-            if (artist) [lines addObject:artist];
-            id artists = property(track, @"artists");
-            if ([artists isKindOfClass:NSArray.class]) {
-                for (id part in artists) {
-                    NSString *name = stringValue(part) ?: stringValue(property(part, @"name"));
-                    if (name) [lines addObject:name];
-                    if (lines.count >= 16) break;
-                }
-            }
-            BOOL match = [indexForUI matchRow:sid lines:lines] != nil;
-            if (match || (title && lines.count >= 2)) [self.counter record:i matched:match];
-        }
-        if (CACurrentMediaTime() >= until) break;
-    }
-    if (self.cursor == self.items.count) { self.items = nil; return; }
-    __weak EACLikes *weak = self;
-    NSArray *expected = self.items;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30*NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-        if (weak.items == expected) [weak scan];
-    });
-}
-
-- (void)readModel:(UIViewController *)controller {
-    if (self.attempted || !self.total || self.total > 20000 || self.list.dragging || self.list.decelerating) return;
-    self.attempted = YES;
-    for (id object in @[self.source ?: NSNull.null, controller ?: NSNull.null]) {
-        id tracks = property(object, @"tracks");
-        if (![tracks isKindOfClass:NSArray.class])
-            tracks = property(property(object, @"viewModel"), @"tracks");
-        if ([tracks isKindOfClass:NSArray.class] && [tracks count] == (NSUInteger)self.total) {
-            self.items = tracks;
-            break;
-        }
-    }
-    if (!self.items) {
-        // Foundation also declares -snapshot in newer SDKs. Resolve it
-        // against the actual UIKit data source, keeping the weak source alive.
-        id source = self.source;
-        NSDiffableDataSourceSnapshot *snap = nil;
-        if ([source isKindOfClass:UICollectionViewDiffableDataSource.class]) {
-            snap = [(UICollectionViewDiffableDataSource *)source snapshot];
-        } else if ([source isKindOfClass:UITableViewDiffableDataSource.class]) {
-            snap = [(UITableViewDiffableDataSource *)source snapshot];
-        }
-        if (snap.numberOfItems == self.total) self.items = snap.itemIdentifiers;
-    }
-    if (self.items) [self scan];
-}
-
-- (void)displayAtTitle:(UIView *)title {
-    if (!self.label) {
-        self.label = badge(@"");
-        self.label.layer.cornerRadius = 10;
-    }
-    self.title = title;
-    self.label.text = self.counter.caption;
-    self.label.accessibilityLabel = [NSString stringWithFormat:
-        @"Есть версия без цензуры у %lu треков. Проверено %lu из %ld",
-        (unsigned long)self.counter.matched, (unsigned long)self.counter.checked, (long)self.total];
-    if (!title.superview) {
-        // Some Spotify headers draw their title without a UILabel.
-        // Keep the read-only badge inside the scrollable content.
-        UIScrollView *list = self.list;
-        CGFloat width = ceil(self.label.intrinsicContentSize.width) + 14;
-        CGFloat top = MAX(0, -list.contentOffset.y - list.adjustedContentInset.top);
-        place(self.label, list, CGRectMake(list.bounds.size.width - width - 18, top+8, width, 20));
-        return;
-    }
-    CGFloat width = ceil(self.label.intrinsicContentSize.width) + 14;
-    CGRect rect = title.frame;
-    CGFloat right = CGRectGetWidth(title.superview.bounds) - 4;
-    CGFloat end = rect.origin.x + MIN(rect.size.width, MAX(0, title.intrinsicContentSize.width));
-    CGFloat y = CGRectGetMidY(rect) - 10;
-    CGFloat x = end + 9;
-    if (x + width > right) { x = MAX(0, right - width); y = CGRectGetMaxY(rect) + 2; }
-    place(self.label, title.superview, CGRectMake(x, y, width, 20));
-}
-@end
 
 static BOOL insideRow(UIView *view) {
     for (UIView *parent = view.superview; parent; parent = parent.superview) {
@@ -460,96 +389,10 @@ static BOOL insideRow(UIView *view) {
     return NO;
 }
 
-static BOOL isLikedPage(UIViewController *controller) {
-    for (UIViewController *vc = controller; vc; vc = vc.parentViewController) {
-        NSString *uri = stringValue(property(vc, @"spt_pageURI"));
-        if ([uri isEqual:@"spotify:collection:tracks"] || [uri hasSuffix:@":collection:tracks"]) return YES;
-        if ([uri hasPrefix:@"spotify:playlist:"] || [uri hasPrefix:@"spotify:album:"]) return NO;
-        if (likedTitle(vc.title) || likedTitle(vc.navigationItem.title)) return YES;
-    }
-    return NO;
-}
-
-static UIViewController *ownerOf(UIView *v) {
-    for (UIResponder *r = v; r; r = r.nextResponder)
-        if ([r isKindOfClass:UIViewController.class]) return (UIViewController *)r;
-    return nil;
-}
-
-static void countRow(UIScrollView *list, UIView *cell, EACRowState *row) {
-    EACLikes *likes = objc_getAssociatedObject(list, &likedKey);
-    if (!likes || likes.catalog != indexForUI) return;
-    BOOL table = [list isKindOfClass:UITableView.class];
-    UITableView *tv = (UITableView *)list;
-    UICollectionView *cv = (UICollectionView *)list;
-    if (likes.source != (table ? (id)tv.dataSource : (id)cv.dataSource)) return;
-    NSIndexPath *path = table ? [tv indexPathForCell:(UITableViewCell *)cell] :
-                                [cv indexPathForCell:(UICollectionViewCell *)cell];
-    if (!path || (NSUInteger)path.section >= likes.offsets.count) return;
-    NSUInteger position = likes.offsets[path.section].unsignedIntegerValue + path.item;
-    NSArray *lines = row.signature.lastObject;
-    if (!row.matched && lines.count < 2) return;
-    NSString *sid = row.signature.firstObject;
-    NSUInteger hash = sid.hash;
-    if (!sid.length) for (NSString *line in lines) hash = hash * 31 + line.hash;
-    NSNumber *fingerprint = @(hash);
-    NSNumber *key = @(position);
-    if (likes.fingerprints[key] && ![likes.fingerprints[key] isEqual:fingerprint]) [likes reset];
-    likes.fingerprints[key] = fingerprint;
-    if (row.matched || ![likes.counter seenRow:position]) {
-        [likes.counter record:position matched:row.matched];
-    }
-}
-
-static void styleList(UIScrollView *list, UIView *title) {
-    BOOL table = [list isKindOfClass:UITableView.class];
-    UITableView *tv = (UITableView *)list;
-    UICollectionView *cv = (UICollectionView *)list;
-    NSArray *cells = table ? (NSArray *)tv.visibleCells : (NSArray *)cv.visibleCells;
-    EACLikes *likes = objc_getAssociatedObject(list, &likedKey);
-    UIViewController *controller = ownerOf(list);
-    if (!title && likes.title.window && likedTitle(labelText(likes.title))) title = likes.title;
-    BOOL headerForList = title && ([title isDescendantOfView:list] || (controller && ownerOf(title) == controller));
-    if (!headerForList) title = nil;
-    BOOL kept = likes && list.contentOffset.y > 0 && !title;
-    BOOL liked = list.bounds.size.height > list.window.bounds.size.height * .35 &&
-                 (headerForList || isLikedPage(controller) || kept);
-    if (!liked && likes) {
-        [likes.label removeFromSuperview];
-        objc_setAssociatedObject(list, &likedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        likes = nil;
-    }
-    if (liked && !likes) {
-        likes = [EACLikes new];
-        likes.list = list;
-        objc_setAssociatedObject(list, &likedKey, likes, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    if (likes) {
-        NSInteger sections = table ? tv.numberOfSections : cv.numberOfSections;
-        NSInteger total = 0;
-        NSMutableArray *offsets = [NSMutableArray array];
-        for (NSInteger i = 0; i < sections; ++i) {
-            [offsets addObject:@(total)];
-            total += table ? [tv numberOfRowsInSection:i] : [cv numberOfItemsInSection:i];
-        }
-        id source = table ? (id)tv.dataSource : (id)cv.dataSource;
-        if (![likes.offsets isEqual:offsets] || likes.total != total || likes.catalog != indexForUI ||
-            likes.source != source) {
-            likes.total = total;
-            likes.offsets = offsets;
-            likes.catalog = indexForUI;
-            likes.source = source;
-            [likes reset];
-        }
-    }
-    for (UIView *cell in cells) {
-        EACRowState *row = decorate(cell);
-        if (row && likes) countRow(list, cell, row);
-    }
-    if (likes) {
-        [likes readModel:controller];
-        [likes displayAtTitle:title];
-    }
+static void styleList(UIScrollView *list) {
+    NSArray *cells = [list isKindOfClass:UITableView.class] ?
+        (NSArray *)((UITableView *)list).visibleCells : (NSArray *)((UICollectionView *)list).visibleCells;
+    for (UIView *cell in cells) decorate(cell);
 }
 
 // The visible pill is 32 pt high. Its transparent margins keep a 44 pt
@@ -734,7 +577,7 @@ static void styleList(UIScrollView *list, UIView *title) {
 
 - (void)render:(EACStatus)status window:(UIWindow *)window {
     [self paint:status];
-    UIView *bar = nil, *header = nil, *art = nil, *title = nil;
+    UIView *bar = nil, *header = nil, *art = nil;
     NSMutableArray<UIScrollView *> *lists = [NSMutableArray array];
     NSMutableArray<UIView *> *nodes = [NSMutableArray arrayWithObject:window];
     // Spotify reuses UIKit views for multiple pages. Only consider visible
@@ -755,13 +598,7 @@ static void styleList(UIScrollView *list, UIView *title) {
                 }
             }
         }
-        if ([v isKindOfClass:UILabel.class]) {
-            UILabel *label = (UILabel *)v;
-            if (label.font.pointSize >= 17 && likedTitle(stringValue(label.text)) &&
-                (label.font.pointSize >= 21 || !insideRow(v)) &&
-                CGRectIntersectsRect(window.bounds, [v convertRect:v.bounds toView:window])) title = v;
-            continue;
-        }
+        if ([v isKindOfClass:UILabel.class]) continue;
         UIResponder *controller = v.nextResponder;
         if ([controller isKindOfClass:UIViewController.class]) {
             if (named(controller, "EeveeSettings")) continue;
@@ -789,7 +626,7 @@ static void styleList(UIScrollView *list, UIView *title) {
     if (indexForUI) {
         for (UIScrollView *list in lists) {
             if (list == bar || (bar && [list isDescendantOfView:bar]) || skipRow(list)) continue;
-            styleList(list, title);
+            styleList(list);
         }
     }
 }

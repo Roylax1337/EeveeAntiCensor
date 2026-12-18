@@ -60,3 +60,20 @@ fastlane/report.xml
 fastlane/Preview.html
 fastlane/screenshots/**/*.png
 fastlane/test_output
+
+# Keep signing material, app packages and audio out of the source tree.
+*.p12
+*.pfx
+*.cer
+*.mobileprovision
+*.provisionprofile
+*.pem
+*.key
+*.deb
+*.deb.sha256
+*.ipa.zip
+EeveeAntiCensor*.zip
+*.mp3
+*.m4a
+*.flac
+*.wav

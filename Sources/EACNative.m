@@ -203,6 +203,13 @@ static void updateLinks(void) {
     }
     currentLink = now;
     upcomingLink = next;
+    // A playing track can expose artist metadata that its compact row omits.
+    // Share the resolved ID only, outside the render callback.
+    if (now && current) {
+        EACCatalog *index = catalog;
+        NSString *sid = current;
+        dispatch_async(dispatch_get_main_queue(), ^{ EACDisplayMatch(index, sid); });
+    }
     for (NSURL *url in failures.allKeys) {
         if (![url isEqual:now] && ![url isEqual:next]) [failures removeObjectForKey:url];
     }

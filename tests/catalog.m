@@ -53,6 +53,20 @@ static void checkLookup(void) {
     assert(![c lookup:nil title:@"Песня" artists:@[@"Другой"]]);
 }
 
+static void checkTrackRow(void) {
+    NSString *sid = @"18PfjGbeWbadWdC7djNxgM";
+    EACCatalog *catalog = [[EACCatalog alloc] initWithRows:@[row(@"30212997", @"трэп хата", @"yanix")]
+        matches:@[@{@"spotify_id":sid, @"yandex_id":@"30212997", @"status":@"verified_review"}]];
+    NSURL *track = [catalog lookup:sid title:nil artists:nil];
+    assert(track && [[catalog matchRow:sid lines:@[]] isEqual:track]);
+    assert([[catalog matchRow:nil lines:@[@"Трэп Хата • Yanix, ATL"]] isEqual:track]);
+    assert(([[catalog matchRow:nil lines:@[@"Трэп Хата", @"Yanix ∙ ATL"]] isEqual:track]));
+    assert([[catalog matchRow:nil lines:@[@"Трэп Хата\nE\nYanix,\u00a0ATL"]] isEqual:track]);
+    assert(([[catalog matchRow:nil lines:@[@"Трэп Хата (feat. ATL)", @"Yanix"]] isEqual:track]));
+    assert((![catalog matchRow:nil lines:@[@"Трэп Хата (Live)", @"Yanix"]]));
+    assert((![catalog matchRow:nil lines:@[@"Трэп Хата", @"Другой"]]));
+}
+
 static void checkFeed(void) {
     NSString *markdown = @"| [Нежная](https://music.yandex.ru/track/12) | [Исполнитель](https://music.yandex.ru/artist/123) |";
     NSString *html = @"<tr><td><a href=\"https://music.yandex.ru/track/12\">Нежная</a></td>"
@@ -74,18 +88,8 @@ static void checkFeed(void) {
 int main(void) {
     @autoreleasepool {
         checkLookup();
+        checkTrackRow();
         checkFeed();
-        EACMatchCount *count = [[EACMatchCount alloc] initWithTotal:3];
-        assert([count.caption isEqual:@"E  …"]);
-        [count record:1 matched:YES];
-        [count record:1 matched:YES];
-        [count record:4 matched:YES];
-        assert(count.checked == 1 && count.matched == 1 && [count.caption isEqual:@"E  ≥1"]);
-        [count record:0 matched:NO];
-        [count record:2 matched:YES];
-        assert([count.caption isEqual:@"E  2"]);
-        [count record:1 matched:NO];
-        assert([count.caption isEqual:@"E  1"] && count.checked == 3);
         puts("Catalog lookup, ambiguity, source formats and URL checks passed");
     }
 }

@@ -29,7 +29,7 @@ def verify_tree(root):
         require(file.is_file() and not file.is_symlink() and file.stat().st_size, f"Missing or invalid {file.name}")
     require(b"com.spotify.client" in library.with_suffix(".plist").read_bytes(), "Unexpected app filter")
     binary = library.read_bytes()
-    for marker in (b"EACDecodedTrack", b"EACCatalog", b"EACOverlay", b"EACMatchCount", b"com.roylax1337.eac.native"):
+    for marker in (b"EACDecodedTrack", b"EACCatalog", b"EACOverlay", b"EACRowState", b"com.roylax1337.eac.native"):
         require(marker in binary, f"Missing EAC marker {marker!r}")
     for path in (library, protobuf):
         subprocess.run(["xcrun", "lipo", path, "-verify_arch", "arm64"], check=True)
