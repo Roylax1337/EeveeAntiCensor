@@ -57,7 +57,7 @@ shasum -a 256 -c EeveeAntiCensor-1.0.0-beta.1.deb.sha256
 | [Facebook fishhook](https://github.com/facebook/fishhook) | [Копия из Eevee](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/tree/85d61ac2efffbdc5e0c5298e692fca74ef797f63/modules/fishhook) входит в zxPluginsInject. |
 | [Feather](https://github.com/claration/feather/blob/dcd33d8483120d6c59cf20add4993e9920c39226/Feather/Utilities/Handlers/TweakHandler.swift) и [ElleKit](https://github.com/tealbathingsuit/ellekit) | При подписи чистой IPA Feather добавляет ElleKit как CydiaSubstrate. |
 
-Тексты лицензий и уведомления Eevee, Orion, SwiftProtobuf и fishhook упакованы в `EeveeSpotify.bundle/Licenses`. В `Sources.txt` указаны изменения, дата сборки и ссылка на исходники. Для сборки из GitHub Actions ссылка ведёт на точный коммит. Источники записей перечислены в [основном описании](../README.md#источники-и-благодарности).
+Тексты лицензий и уведомления Eevee, Orion, SwiftProtobuf и fishhook упакованы в `EeveeSpotify.bundle/Licenses`. В `Sources.txt` указаны изменения, дата сборки и ссылка на исходники. Для сборки из GitHub Actions ссылка ведёт на точный коммит. Источники записей перечислены в [основном описании](../README.md#источники).
 
 Минимальная версия беты определяется [требованиями Eevee](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/blob/85d61ac2efffbdc5e0c5298e692fca74ef797f63/control). Значения 14.0 и 15.0 в параметрах компиляции относятся к отдельным модулям. Совместимость всей установки с iOS 14 или 15 не заявлена.
 

@@ -1,8 +1,10 @@
 [← EeveeAntiCensor](../README.md)
 
-# Установка на iPhone
+# Встраивание .deb в чистую IPA
 
 Минимальная версия по [требованиям Eevee 7.5.1](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/releases/tag/7.5.1) — iOS 16.1. Конкретная IPA и приложение для подписи могут требовать более новую iOS. Для беты выбрана Spotify 9.2.2.
+
+Пакет включает Eevee и AntiCensor. Для [готовой IPA с обоими модулями](../README.md#установка) этот шаг не нужен.
 
 ## 1. Получение пакета
 
@@ -25,14 +27,4 @@
 | Injection Path | `@executable_path` |
 | Inject into Extensions | Выключено |
 
-## 3. Первый запуск
-
-**Настройки Spotify → Eevee → AntiCensor**. Внизу страницы отображается версия **1.0.0-beta.1**. Для первой загрузки каталога нужен интернет. Число записей в строке **Каталог** означает, что база готова. Нажатие открывает источник на GitHub.
-
-Для работы подмены нужны **Автоподмена**, скорость **1×** и выключенный кроссфейд. Если выбрана неверная запись, в раскрытом плеере доступно **меню на обложке → Исключить этот трек**.
-
-## Другие способы установки
-
-[Инструкция Eevee](https://github.com/SideloadLabs/EeveeSpotifyReincarnated#installation) описывает установку готовой IPA. Для SideStore нужна уже подготовленная IPA со встроенным AntiCensor. Сам файл `.deb` в SideStore установить нельзя. Сторонние сборки Eevee могут не содержать AntiCensor.
-
-[Совместимость и частые вопросы Eevee](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/blob/Master/common_issues.md) · [Отчёт об ошибке](https://github.com/Roylax1337/EeveeAntiCensor/issues/new?template=beta.md)
+[Первый запуск и проверка установки](../README.md#первый-запуск) · [Справка Eevee](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/blob/Master/common_issues.md)

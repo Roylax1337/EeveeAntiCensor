@@ -6,7 +6,7 @@
 
 `1.0.0-beta.1` · iOS 16.1+ · Spotify 9.2.2 · Eevee 7.5.1
 
-[Установка](docs/INSTALL.md) · [Скриншоты](#скриншоты) · [Видео](#видео) · [Сборка](docs/BUILD.md) · [Ошибки](https://github.com/Roylax1337/EeveeAntiCensor/issues/new?template=beta.md)
+[Установка](#установка) · [Скриншоты](#скриншоты) · [Видео](#видео) · [Сборка](docs/BUILD.md) · [Ошибки](https://github.com/Roylax1337/EeveeAntiCensor/issues/new?template=beta.md)
 
 </div>
 
@@ -16,9 +16,28 @@ AntiCensor находит трек в [каталоге сообщества](ht
 
 ## Установка
 
-Для установки без джейлбрейка нужны чистая IPA Spotify 9.2.2, пакет `EeveeAntiCensor-1.0.0-beta.1.deb` и сертификат с профилем подписи. Eevee уже входит в пакет.
+Для iPhone с [iOS 16.1 или новее](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/releases/tag/7.5.1). Бета рассчитана на Spotify 9.2.2. Джейлбрейк не требуется.
 
-**[Пошаговая установка через Feather](docs/INSTALL.md)** · [Сборки GitHub Actions](https://github.com/Roylax1337/EeveeAntiCensor/actions/workflows/feather.yml) · [Релизы](https://github.com/Roylax1337/EeveeAntiCensor/releases)
+Обновления и объявления о сборках — в [Telegram-канале EeveeAntiCensor](https://t.me/EeveeAntiCensor).
+
+### Готовая IPA с EeveeAntiCensor
+
+1. В [Feather](https://github.com/claration/feather) → **Библиотека → Импорт** выбирается IPA из приложения «Файлы». В неё уже должны быть встроены Eevee и AntiCensor.
+2. В меню приложения → **Sign** выбирается действующий сертификат с профилем подписи. Повторно добавлять твик не нужно.
+3. После подписи — **Install**. При запросе iOS режим разработчика включается в **Настройки → Конфиденциальность и безопасность → Режим разработчика**.
+
+Для [SideStore](https://sidestore.io/) готовая IPA добавляется через **My Apps → +**. Отдельный файл `.deb` этим способом не устанавливается.
+
+### Первый запуск
+
+**Настройки Spotify → Eevee → AntiCensor**. Внизу страницы отображается версия **1.0.0-beta.1**. Для первой загрузки каталога нужен интернет. Число записей в строке **Каталог** означает, что база готова. Нажатие открывает источник на GitHub.
+
+Для работы подмены нужны **Автоподмена**, скорость **1×** и выключенный кроссфейд. Если выбрана неверная запись, в раскрытом плеере доступно **меню на обложке → Исключить этот трек**.
+
+### Самостоятельная установка
+
+- [Встроить пакет .deb в чистую IPA через Feather](docs/INSTALL.md)
+- [Собрать пакет из исходников](docs/BUILD.md)
 
 ## Управление
 
