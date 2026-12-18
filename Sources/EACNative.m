@@ -1,6 +1,7 @@
 #import "EACNative.h"
 #import "EACSync.h"
 #import "EACCatalog.h"
+#import "EACStorage.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <stdatomic.h>
@@ -19,13 +20,19 @@ static atomic_flag busy = ATOMIC_FLAG_INIT;
 static atomic_bool ready;
 static atomic_uint generation;
 static atomic_uint queueRevision;
+static atomic_uint outputRevision, installedOutput;
+static atomic_bool interrupted;
+static unsigned activeOutput;
 static unsigned upcomingRevision;
 static unsigned installed;
 static EACDecodedTrack *owner;
 static NSData *preview;
 static EACSync cursor;
 
-bool EACReady(void) { return atomic_load(&ready); }
+bool EACReady(void) {
+    return atomic_load(&ready) && !atomic_load(&interrupted) &&
+           atomic_load(&installedOutput) == atomic_load(&outputRevision);
+}
 
 bool EACRender(float **lanes, unsigned channels, unsigned frames, double rate) {
     if (!EACReady() || channels != 2 || atomic_flag_test_and_set(&busy)) return false;
@@ -46,6 +53,7 @@ static void install(EACDecodedTrack *track, unsigned rate, double seconds, unsig
                        .marks = owner.marks.bytes,
                        .cursor = llround(seconds * rate), .rate = rate, .warmStart = warm};
     installed = tag;
+    atomic_store(&installedOutput, activeOutput);
     atomic_flag_clear(&busy);
     atomic_store(&ready, track != nil && tag == atomic_load(&generation));
 }
@@ -157,6 +165,8 @@ static EACCatalog *catalog;
 static NSDictionary *currentInfo, *upcomingInfo;
 static NSURL *currentLink, *upcomingLink;
 static NSMutableSet<NSURL *> *pending;
+static NSMutableDictionary<NSURL *, NSNumber *> *failures;
+static const uint64_t diskLimit = 256 * 1024 * 1024;
 static NSURL *folder;
 static NSCache<NSString *, EACDecodedTrack *> *decoded;
 static NSURLSession *session;
@@ -177,6 +187,9 @@ static void updateLinks(void) {
     }
     currentLink = now;
     upcomingLink = next;
+    for (NSURL *url in failures.allKeys) {
+        if (![url isEqual:now] && ![url isEqual:next]) [failures removeObjectForKey:url];
+    }
 }
 
 static NSURL *source(NSString *key) {
@@ -185,18 +198,36 @@ static NSURL *source(NSString *key) {
     return [folder URLByAppendingPathComponent:[key stringByAppendingPathExtension:@"mp3"]];
 }
 
-static void request(NSURL *url, NSUInteger limit, dispatch_queue_t queue, void (^done)(NSURL *)) {
+static void request(NSURL *url, NSUInteger limit, dispatch_queue_t queue, void (^done)(NSURL *, BOOL)) {
     NSURLSessionDownloadTask *task = [session downloadTaskWithURL:url completionHandler:
         ^(NSURL *tmp, NSURLResponse *response, NSError *error) {
         NSNumber *size = nil;
         [tmp getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
-        BOOL valid = !error && [response isKindOfClass:NSHTTPURLResponse.class] &&
-                     [(NSHTTPURLResponse *)response statusCode] == 200 &&
+        NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ?
+                           [(NSHTTPURLResponse *)response statusCode] : 0;
+        BOOL valid = !error && status == 200 &&
                      [response.URL isEqual:url] && size.unsignedLongValue > 0 &&
                      size.unsignedLongValue <= limit;
-        dispatch_sync(queue, ^{ done(valid ? tmp : nil); });
+        BOOL transient = (error && error.code != NSURLErrorCancelled) ||
+                         status == 408 || status == 429 || status >= 500;
+        dispatch_sync(queue, ^{ done(valid ? tmp : nil, transient); });
     }];
     [task resume];
+}
+
+static void prepareSelected(NSURL *url) {
+    if (playing && [currentLink isEqual:url]) prepare(current);
+    if ([upcomingLink isEqual:url] && ![current isEqual:upcoming]) prepare(upcoming);
+}
+
+static BOOL cacheAudio(NSURL *tmp, NSURL *local) {
+    NSNumber *size = nil;
+    if (!tmp || ![tmp getResourceValue:&size forKey:NSURLFileSizeKey error:nil] || !size) return NO;
+    NSMutableSet *keep = [NSMutableSet set];
+    if (currentLink) [keep addObject:source(currentLink.lastPathComponent).lastPathComponent];
+    if (upcomingLink) [keep addObject:source(upcomingLink.lastPathComponent).lastPathComponent];
+    if (!EACMakeRoom(folder, keep, diskLimit, size.unsignedLongLongValue)) return NO;
+    return [NSFileManager.defaultManager moveItemAtURL:tmp toURL:local error:nil];
 }
 
 static void prepare(NSString *key) {
@@ -205,19 +236,34 @@ static void prepare(NSString *key) {
     NSURL *local = source(url.lastPathComponent);
     if (!local || !folder) return;
     if (![NSFileManager.defaultManager fileExistsAtPath:local.path]) {
-        if ([pending containsObject:local]) return;
+        if ([pending containsObject:local] || failures[url].unsignedIntValue >= 4) return;
         [pending addObject:local];
-        request(url, 20 * 1024 * 1024, work, ^(NSURL *tmp) {
+        request(url, 20 * 1024 * 1024, work, ^(NSURL *tmp, BOOL transient) {
+            if (![currentLink isEqual:url] && ![upcomingLink isEqual:url]) {
+                [pending removeObject:local];
+                return;
+            }
+            if (!cacheAudio(tmp, local)) {
+                unsigned count = transient ? failures[url].unsignedIntValue + 1 : 4;
+                failures[url] = @(count);
+                unsigned delay = EACRetryDelay(count);
+                if (!delay) { [pending removeObject:local]; return; }
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)delay * NSEC_PER_SEC), work, ^{
+                    [pending removeObject:local];
+                    prepareSelected(url);
+                });
+                return;
+            }
             [pending removeObject:local];
-            if (!tmp || ![NSFileManager.defaultManager moveItemAtURL:tmp toURL:local error:nil]) return;
+            [failures removeObjectForKey:url];
             // Regional Spotify IDs can share one source. Re-check the active
             // selection instead of acting on the queue at download start.
-            if (playing && [currentLink isEqual:url]) prepare(current);
-            if ([upcomingLink isEqual:url] && ![current isEqual:upcoming]) prepare(upcoming);
+            prepareSelected(url);
         });
         return;
     }
-    if (!sampleRate || !playing) return;
+    if (!sampleRate || !playing || atomic_load(&interrupted) ||
+        activeOutput != atomic_load(&outputRevision)) return;
     BOOL isCurrent = [key isEqual:current];
     if (!isCurrent && !EACReady() && currentLink) return;
     NSString *cacheKey = [NSString stringWithFormat:@"%@-%u", url.lastPathComponent, sampleRate];
@@ -226,6 +272,8 @@ static void prepare(NSString *key) {
     if (!track) {
         NSData *pcm = decode(local, sampleRate);
         if (!pcm) return;
+        [NSFileManager.defaultManager setAttributes:@{NSFileModificationDate:NSDate.date}
+                                      ofItemAtPath:local.path error:nil];
         NSMutableData *marks = [NSMutableData dataWithLength:(pcm.length / 4 / EACStride) * sizeof(uint32_t)];
         EACIndex(pcm.bytes, pcm.length / 4, marks.mutableBytes);
         track = [EACDecodedTrack new];
@@ -263,7 +311,7 @@ static void fetchDocuments(NSDictionary<NSString *, NSString *> *paths,
         NSURL *url = [NSURL URLWithString:[@"https://raw.githubusercontent.com/"
                                            stringByAppendingString:paths[name]]];
         dispatch_group_enter(group);
-        request(url, 4000000, indexing, ^(NSURL *tmp) {
+        request(url, 4000000, indexing, ^(NSURL *tmp, BOOL transient) {
             NSData *data = tmp ? [NSData dataWithContentsOfURL:tmp] : nil;
             if (data) files[name] = data;
             dispatch_group_leave(group);
@@ -356,7 +404,41 @@ static void loadCatalog(void) {
 
 static void updateRate(void) {
     double rate = AVAudioSession.sharedInstance.sampleRate;
-    sampleRate = rate == 48000 || rate == 44100 ? (unsigned)rate : 0;
+    unsigned next = rate == 48000 || rate == 44100 ? (unsigned)rate : 0;
+    if (sampleRate != next) atomic_store(&ready, false);
+    sampleRate = next;
+}
+
+// A Bluetooth/CarPlay route can announce itself before its sample rate settles.
+// Re-read on the worker, never from the audio thread or a continuous timer.
+static void refreshOutput(unsigned revision, unsigned attempt) {
+    if (revision != atomic_load(&outputRevision)) return;
+    activeOutput = revision;
+    unsigned previousRate = sampleRate;
+    updateRate();
+    if (!attempt || previousRate != sampleRate) install(nil, 0, 0, activeTag, false);
+    if (atomic_load(&interrupted)) return;
+    if (playing && sampleRate && !EACReady()) prepare(current);
+    static const unsigned delaysMS[] = {200, 600, 1500};
+    if (attempt < sizeof delaysMS / sizeof *delaysMS) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)delaysMS[attempt] * NSEC_PER_MSEC), work, ^{
+            refreshOutput(revision, attempt + 1);
+        });
+    }
+}
+
+typedef enum { RouteChanged, SessionStopped, SessionReturned } OutputEvent;
+static void outputEvent(OutputEvent event) {
+    @synchronized (work) {
+        unsigned revision = atomic_fetch_add(&outputRevision, 1) + 1;
+        atomic_store(&ready, false);
+        if (event != RouteChanged) atomic_store(&interrupted, event == SessionStopped);
+        dispatch_async(work, ^{
+            // Only a player report can restore playing. Never resume Spotify here.
+            if (event == SessionStopped) playing = NO;
+            refreshOutput(revision, 0);
+        });
+    }
 }
 
 static void initialize(void) {
@@ -372,6 +454,8 @@ static void initialize(void) {
             decoded.countLimit = 2;
             decoded.totalCostLimit = 80 * 1024 * 1024;
             pending = [NSMutableSet set];
+            failures = [NSMutableDictionary dictionary];
+            EACMakeRoom(folder, [NSSet set], diskLimit, 0);
             indexing = dispatch_queue_create("com.roylax1337.eac.catalog", DISPATCH_QUEUE_SERIAL);
             NSURLSessionConfiguration *cfg = NSURLSessionConfiguration.ephemeralSessionConfiguration;
             cfg.timeoutIntervalForResource = 35;
@@ -379,21 +463,19 @@ static void initialize(void) {
             session = [NSURLSession sessionWithConfiguration:cfg];
             updateRate();
             dispatch_async(indexing, ^{ loadCatalog(); });
-            [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:nil
+            NSNotificationCenter *events = NSNotificationCenter.defaultCenter;
+            [events addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:nil
+                usingBlock:^(NSNotification *note) { outputEvent(RouteChanged); }];
+            [events addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:nil
                 usingBlock:^(NSNotification *note) {
-                    // A route change must not discard a queued track change.
-                    // Apply both on the same worker, in observer order.
-                    @synchronized (work) {
-                        unsigned tag = atomic_load(&generation);
-                        atomic_store(&ready, false);
-                        dispatch_async(work, ^{
-                            if (tag != atomic_load(&generation)) return;
-                            install(nil, 0, 0, tag, false);
-                            updateRate();
-                            if (playing) prepare(current);
-                        });
-                    }
+                    NSNumber *type = note.userInfo[AVAudioSessionInterruptionTypeKey];
+                    if (type) outputEvent(type.unsignedIntegerValue == AVAudioSessionInterruptionTypeBegan
+                                          ? SessionStopped : SessionReturned);
                 }];
+            [events addObserverForName:AVAudioSessionMediaServicesWereLostNotification object:nil queue:nil
+                usingBlock:^(NSNotification *note) { outputEvent(SessionStopped); }];
+            [events addObserverForName:AVAudioSessionMediaServicesWereResetNotification object:nil queue:nil
+                usingBlock:^(NSNotification *note) { outputEvent(SessionReturned); }];
         });
     });
 }

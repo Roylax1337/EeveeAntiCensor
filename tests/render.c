@@ -33,6 +33,8 @@ static atomic_bool ready;
 static atomic_flag busy = ATOMIC_FLAG_INIT;
 static atomic_uint generation;
 static atomic_uint queueRevision;
+static atomic_uint outputRevision, installedOutput;
+static atomic_bool interrupted;
 static unsigned installed;
 static EACSync cursor;
 
@@ -120,6 +122,32 @@ static void transition(unsigned rate, unsigned cut, bool stale, bool wrong, unsi
     assert(!EACRender(lanes, 2, N, rate)); // preview exhausted
 }
 
+static void routeAndQueue(void) {
+    float left[N], right[N], *lanes[] = {left, right};
+    for (int i = 0; i < N; ++i) {
+        left[i] = pcm[2*i] / 65536.f;
+        right[i] = pcm[2*i+1] / 65536.f;
+    }
+    ready = true;
+    installed = ++generation;
+    cursor = (EACSync){.pcm=pcm, .length=N*4, .rate=48000, .hits=4, .gain=.5f,
+                       .next=pcm+8*N, .nextFrames=N, .revision=++queueRevision};
+    ++outputRevision;
+    ++queueRevision;
+    assert(!EACReady() && !EACRender(lanes, 2, N, 48000));
+    installedOutput = outputRevision;
+    interrupted = true;
+    assert(!EACReady() && !EACRender(lanes, 2, N, 48000));
+    interrupted = false;
+    assert(!EACRender(lanes, 2, N, 44100));
+    assert(!cursor.next && !cursor.cursor);
+    ++generation;
+    assert(!EACRender(lanes, 2, N, 48000));
+    installed = generation;
+    cursor.rate = 44100;
+    assert(EACRender(lanes, 2, N, 44100) && cursor.cursor == N);
+}
+
 int main(void) {
     uint32_t seed = 37;
     for (unsigned i = 0; i < sizeof pcm / sizeof *pcm; ++i) {
@@ -145,5 +173,6 @@ int main(void) {
         assert(EACLeadingSilence(quiet, 3, rate) == 1);
         assert(EACLeadingSilence(quiet, 1, rate) == 0);
     }
-    puts("12 PCM layouts/rates, 1200 muted buffers, 960 cuts and queue rejection passed");
+    routeAndQueue();
+    puts("12 PCM layouts/rates, 1200 muted buffers, 960 cuts, route, interruption and queue checks passed");
 }

@@ -24,7 +24,7 @@ def stage(root):
     bridge = c / "EACBridge"
     bridge.mkdir()
     (c / "EAC").mkdir()
-    for name in ("EACSync.c", "EACSync.h", "EACCatalog.h", "EACCatalog.m", "EACNative.m", "EACNative.h", "EACBridge.h"):
+    for name in ("EACSync.c", "EACSync.h", "EACCatalog.h", "EACCatalog.m", "EACStorage.h", "EACStorage.m", "EACNative.m", "EACNative.h", "EACBridge.h"):
         destination = bridge if name == "EACBridge.h" else c / "EAC"
         shutil.copyfile(ROOT / "Sources" / name, destination / name)
     (bridge / "module.modulemap").write_text('module EACBridge { header "EACBridge.h" export * }\n')
