@@ -260,9 +260,16 @@ static EACRowState *decorate(UIView *cell) {
             break;
         }
     }
-    if (!self.items && ([self.source isKindOfClass:UICollectionViewDiffableDataSource.class] ||
-                        [self.source isKindOfClass:UITableViewDiffableDataSource.class])) {
-        NSDiffableDataSourceSnapshot *snap = [self.source snapshot];
+    if (!self.items) {
+        // Foundation also declares -snapshot in newer SDKs. Resolve it
+        // against the actual UIKit data source, keeping the weak source alive.
+        id source = self.source;
+        NSDiffableDataSourceSnapshot *snap = nil;
+        if ([source isKindOfClass:UICollectionViewDiffableDataSource.class]) {
+            snap = [(UICollectionViewDiffableDataSource *)source snapshot];
+        } else if ([source isKindOfClass:UITableViewDiffableDataSource.class]) {
+            snap = [(UITableViewDiffableDataSource *)source snapshot];
+        }
         if (snap.numberOfItems == self.total) self.items = snap.itemIdentifiers;
     }
     if (self.items) [self scan];

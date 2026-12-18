@@ -9,7 +9,7 @@ permissions:
 jobs:
   package:
     # Only the authorized push from the prepared source revision can build.
-    if: github.repository_id == '1495111744' && github.event.repository.visibility == 'public' && github.event.before == 'e7e58489e340f828113ac92b0858105aaeb4e5d8' && github.run_attempt == 1
+    if: github.repository_id == '1495111744' && github.event.repository.visibility == 'public' && github.event.before == '1fa28cd0de695a9ad22c4ab4e3230d7b16c8a060' && github.run_attempt == 1
     runs-on: macos-26
     timeout-minutes: 20
     env:
