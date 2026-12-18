@@ -9,8 +9,8 @@ permissions:
 jobs:
   package:
     # Only the authorized push from the prepared source revision can build.
-    if: github.repository_id == '1495111744' && github.event.repository.visibility == 'public' && github.event.before == '4ad4fcccc1eb58ce32bd748986be8d772c6ff09c' && github.run_attempt == 1
-    runs-on: macos-26-intel
+    if: github.repository_id == '1495111744' && github.event.repository.visibility == 'public' && github.event.before == 'ac3344dbbadd56b260e8cc3ace53820fd4a1ec4e'
+    runs-on: macos-26
     timeout-minutes: 20
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
