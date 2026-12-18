@@ -48,6 +48,13 @@ static EACBadge *badge(NSString *text) {
     return v;
 }
 
+static EACBadge *catalogBadge(void) {
+    EACBadge *marker = badge(@"E");
+    marker.backgroundColor = accent();
+    marker.textColor = UIColor.blackColor;
+    return marker;
+}
+
 static BOOL shown(UIView *v) {
     return !v.hidden && v.alpha > .02 && ![v isKindOfClass:EACBadge.class];
 }
@@ -348,11 +355,7 @@ static void decorate(UIView *cell) {
         return;
     }
     [state reserveSpaceIn:inset];
-    if (!state.marker) {
-        state.marker = badge(@"E");
-        state.marker.backgroundColor = accent();
-        state.marker.textColor = UIColor.blackColor;
-    }
+    if (!state.marker) state.marker = catalogBadge();
     place(state.marker, cell, frame);
 }
 
@@ -409,6 +412,7 @@ static void styleList(UIScrollView *list) {
 @property(nonatomic, strong) UIImageView *symbol;
 @property(nonatomic, strong) UIImageView *chevron;
 @property(nonatomic, strong) UILabel *caption;
+@property(nonatomic, strong) EACBadge *fallback;
 @end
 
 @implementation EACModeButton
@@ -436,6 +440,9 @@ static void styleList(UIScrollView *list) {
     self.chevron.contentMode = UIViewContentModeScaleAspectFit;
     self.chevron.tintColor = [UIColor colorWithWhite:1 alpha:.75];
     [self addSubview:self.pill];
+    self.fallback = catalogBadge();
+    self.fallback.hidden = YES;
+    [self.pill addSubview:self.fallback];
     [self.pill addSubview:self.symbol];
     [self.pill addSubview:self.caption];
     [self.pill addSubview:self.chevron];
@@ -451,14 +458,17 @@ static void styleList(UIScrollView *list) {
     [super layoutSubviews];
     CGFloat width = CGRectGetWidth(self.bounds);
     self.pill.frame = CGRectMake(0, 6, width, 32);
-    self.symbol.frame = CGRectMake(12, 8, 16, 16);
-    self.caption.frame = CGRectMake(35, 0, MAX(0, width-64), 32);
+    CGFloat extra = self.fallback.hidden ? 0 : 22;
+    self.fallback.frame = CGRectMake(12, 8, 16, 16);
+    self.symbol.frame = CGRectMake(12+extra, 8, 16, 16);
+    self.caption.frame = CGRectMake(35+extra, 0, MAX(0, width-64-extra), 32);
     self.chevron.frame = CGRectMake(width-21, 11, 10, 10);
 }
 @end
 
 @interface EACOverlay : NSObject
 @property(nonatomic, strong) EACBadge *mini;
+@property(nonatomic, strong) EACBadge *playerMarker;
 @property(nonatomic, strong) EACModeButton *button;
 @property(nonatomic, strong) NSTimer *timer;
 @property(nonatomic) BOOL reading;
@@ -572,6 +582,49 @@ static void styleList(UIScrollView *list) {
     place(self.mini, bar, CGRectMake(CGRectGetMaxX(cover)-15, CGRectGetMaxY(cover)-15, 16, 16));
 }
 
+// The full player has a dedicated metadata controller, not a track row.
+// Cover the stock E without touching Spotify's view or its constraints.
+// Some layouts draw it inline or omit it. Use the mode button in that case.
+- (void)showAvailability:(BOOL)available inInfo:(UIView *)info {
+    CGRect slot = CGRectZero;
+    if (available && info) {
+        NSMutableArray<UIView *> *nodes = [NSMutableArray arrayWithObject:info];
+        for (NSUInteger i = 0; i < nodes.count && i < 100; ++i) {
+            UIView *v = nodes[i];
+            if (!shown(v)) continue;
+            CGSize size = v.bounds.size;
+            if (size.width >= 7 && size.width <= 24 && size.height >= 8 && size.height <= 24 &&
+                (named(v, "Explicit") || [v.accessibilityIdentifier.lowercaseString containsString:@"explicit"] ||
+                 [v.accessibilityLabel.lowercaseString isEqual:@"explicit"] ||
+                 [v.accessibilityLabel isEqual:@"E"] || [labelText(v) isEqual:@"E"])) {
+                CGRect f = [v convertRect:v.bounds toView:info];
+                CGFloat side = MAX(15, MAX(f.size.width, f.size.height));
+                CGRect frame = CGRectMake(CGRectGetMidX(f)-side/2, CGRectGetMidY(f)-side/2, side, side);
+                if (CGRectContainsRect(info.bounds, frame) &&
+                    CGRectIntersectsRect(info.window.bounds, [info convertRect:frame toView:info.window])) {
+                    slot = frame;
+                    break;
+                }
+            }
+            [nodes addObjectsFromArray:v.subviews];
+        }
+    }
+    if (CGRectIsEmpty(slot)) {
+        [self.playerMarker removeFromSuperview];
+    } else {
+        if (!self.playerMarker) self.playerMarker = catalogBadge();
+        place(self.playerMarker, info, slot);
+        if (info.subviews.lastObject != self.playerMarker) [info bringSubviewToFront:self.playerMarker];
+    }
+    BOOL hidden = !available || !CGRectIsEmpty(slot);
+    if (self.button.fallback.hidden != hidden) {
+        self.button.fallback.hidden = hidden;
+        [self.button setNeedsLayout];
+    }
+    if (!hidden) self.button.accessibilityLabel =
+        [self.mini.accessibilityLabel stringByAppendingString:@", есть версия без цензуры"];
+}
+
 - (void)showPlayer:(UIView *)header artwork:(UIView *)art {
     // Use the nearest interactive parent so the badge can be tapped even
     // when the artwork itself is a non-interactive UIImageView.
@@ -580,7 +633,9 @@ static void styleList(UIScrollView *list) {
     if (!host || [host isKindOfClass:UIWindow.class]) { [self.button removeFromSuperview]; return; }
     UIView *anchor = art ?: header;
     CGRect b = [anchor convertRect:anchor.bounds toView:host];
-    CGFloat width = ceil(self.button.caption.intrinsicContentSize.width) + 65;
+    CGFloat preferred = ceil(self.button.caption.intrinsicContentSize.width) +
+                        (self.button.fallback.hidden ? 65 : 87);
+    CGFloat width = preferred;
     width = MIN(width, CGRectGetWidth(host.bounds)-32);
     if (art) width = MIN(width, CGRectGetWidth(b)-24);
     CGRect f = CGRectMake(CGRectGetMaxX(b)-width-12, CGRectGetMaxY(b)-50, width, 44);
@@ -589,7 +644,7 @@ static void styleList(UIScrollView *list) {
         while (host && host.bounds.size.height < 160) host = host.superview;
         if (!host || [host isKindOfClass:UIWindow.class]) { [self.button removeFromSuperview]; return; }
         b = [header convertRect:header.bounds toView:host];
-        width = MIN(ceil(self.button.caption.intrinsicContentSize.width)+65, CGRectGetWidth(host.bounds)-32);
+        width = MIN(preferred, CGRectGetWidth(host.bounds)-32);
         f = CGRectMake(CGRectGetMinX(host.bounds)+16, CGRectGetMaxY(b)+4, width, 44);
     }
     if (width < 96 || !CGRectContainsRect(host.bounds, f)) {
@@ -599,9 +654,9 @@ static void styleList(UIScrollView *list) {
     place(self.button, host, f);
 }
 
-- (void)render:(EACStatus)status window:(UIWindow *)window track:(NSString *)key excluded:(BOOL)excluded {
+- (void)render:(EACStatus)status window:(UIWindow *)window track:(NSString *)key excluded:(BOOL)excluded available:(BOOL)available {
     [self paint:status track:key excluded:excluded];
-    UIView *bar = nil, *header = nil, *art = nil;
+    UIView *bar = nil, *header = nil, *art = nil, *info = nil;
     NSMutableArray<UIScrollView *> *lists = [NSMutableArray array];
     NSMutableArray<UIView *> *nodes = [NSMutableArray arrayWithObject:window];
     // Spotify reuses UIKit views for multiple pages. Only consider visible
@@ -626,6 +681,11 @@ static void styleList(UIScrollView *list) {
         UIResponder *controller = v.nextResponder;
         if ([controller isKindOfClass:UIViewController.class]) {
             if (named(controller, "EeveeSettings")) continue;
+            if (named(controller, "InformationElementsUnit") &&
+                CGRectIntersectsRect(window.bounds, [v convertRect:v.bounds toView:window])) {
+                info = v;
+                continue;
+            }
             if (named(controller, "NowPlayingBarViewController")) bar = v;
             else if (!bar && named(controller, "NowPlayingBarContainerViewController")) bar = v;
             else if (named(controller, "NowPlaying_") && named(controller, "HeaderElementsUnit")) header = v;
@@ -646,6 +706,7 @@ static void styleList(UIScrollView *list) {
         [nodes addObjectsFromArray:v.subviews];
     }
     [self showMini:bar];
+    [self showAvailability:available inInfo:info];
     [self showPlayer:header artwork:art];
     if (indexForUI) {
         for (UIScrollView *list in lists) {
@@ -665,11 +726,11 @@ static void styleList(UIScrollView *list) {
             if (!window.isKeyWindow || window.windowLevel != UIWindowLevelNormal) continue;
             self.reading = YES;
             __weak UIWindow *screen = window;
-            EACReadPlayerStatus(^(EACStatus status, NSString *key, bool excluded) {
+            EACReadPlayerStatus(^(EACStatus status, NSString *key, bool excluded, bool available) {
                 self.reading = NO;
                 UIWindow *live = screen;
                 if (live.isKeyWindow && app.applicationState == UIApplicationStateActive && status.phase != EACConflict)
-                    [self render:status window:live track:key excluded:excluded];
+                    [self render:status window:live track:key excluded:excluded available:available];
             });
             return;
         }

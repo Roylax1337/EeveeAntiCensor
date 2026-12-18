@@ -75,9 +75,14 @@ struct EACStatusView: View {
                 SettingsToggle(title: "Автоподмена", subtitle: "Кроме исключений",
                                icon: "waveform", color: EeveeTheme.accent, isOn: automatic)
                     .disabled(status.phase == EACConflict)
+                SettingsLink(title: "Исключения", subtitle: "Треки без подмены",
+                             icon: "minus.circle.fill", color: .red) {
+                    EACExclusionsView()
+                }
+                .disabled(status.phase == EACConflict)
             }
 
-            Section(header: Text("Состояние"), footer: Text("AntiCensor · 1.0.0-beta.1")) {
+            Section(header: Text("Состояние"), footer: Text("AntiCensor · 1.0.0-beta.2")) {
                 SettingsLabel(title: item.label, icon: item.icon, color: item.color)
                 if let catalog = URL(string: "https://github.com/Kochan29k/spotify-anticensor-addons/tree/main/data") {
                     Link(destination: catalog) {
@@ -91,5 +96,134 @@ struct EACStatusView: View {
         .eeveeSettingsStyle()
         .onAppear(perform: refresh)
         .onReceive(updates) { _ in refresh() }
+    }
+}
+
+private struct EACExclusion: Identifiable {
+    let id: String
+    let title: String
+    let artist: String
+
+    init?(_ row: [String: String]) {
+        guard let key = row["id"] else { return nil }
+        id = key
+        let name = row["title"] ?? ""
+        title = name.isEmpty ? "Трек Spotify" : name
+        artist = name.isEmpty ? key : (row["artist"] ?? "")
+    }
+}
+
+private struct EACExclusionsView: View {
+    @State private var tracks: [EACExclusion] = []
+    @State private var loaded = false
+    @State private var editing = false
+    @State private var selected = Set<String>()
+    @State private var confirming = false
+
+    private func refresh() {
+        EACReadExclusions { rows in
+            tracks = rows.compactMap(EACExclusion.init).sorted {
+                $0.title.localizedStandardCompare($1.title) == .orderedAscending
+            }
+            selected.formIntersection(tracks.map(\.id))
+            if tracks.isEmpty { editing = false }
+            loaded = true
+        }
+    }
+
+    private func remove(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        EACRemoveExclusions(Array(ids))
+        tracks.removeAll { ids.contains($0.id) }
+        selected.removeAll()
+        editing = false
+    }
+
+    private var controls: some View {
+        HStack {
+            if editing {
+                Button(selected.count == tracks.count ? "Снять выделение" : "Выделить все") {
+                    if selected.count == tracks.count {
+                        selected.removeAll()
+                    } else {
+                        selected = Set(tracks.map(\.id))
+                    }
+                }
+            } else {
+                Text("Треков · \(tracks.count)").foregroundColor(.secondary)
+            }
+            Spacer()
+            Button(editing ? "Готово" : "Изменить") {
+                selected.removeAll()
+                editing.toggle()
+            }
+        }
+        .buttonStyle(BorderlessButtonStyle())
+    }
+
+    private func label(_ track: EACExclusion) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(track.title).foregroundColor(.primary).lineLimit(2)
+            if !track.artist.isEmpty {
+                Text(track.artist).font(.footnote).foregroundColor(.secondary).lineLimit(2)
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    private func selectableRow(_ track: EACExclusion) -> some View {
+        let checked = selected.contains(track.id)
+        return Button {
+            if checked { selected.remove(track.id) }
+            else { selected.insert(track.id) }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                    .foregroundColor(checked ? EeveeTheme.accent : Color.secondary)
+                    .accessibilityHidden(true)
+                label(track)
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityValue(Text(checked ? "Выбрано" : "Не выбрано"))
+    }
+
+    var body: some View {
+        List {
+            if !loaded {
+                ProgressView()
+            } else if tracks.isEmpty {
+                SettingsLabel(title: "Нет исключений", subtitle: "Добавление через меню на обложке",
+                              icon: "music.note", color: EeveeTheme.accent)
+            } else {
+                Section {
+                    controls
+                    if editing {
+                        Button("Удалить из исключений (\(selected.count))") { confirming = true }
+                            .foregroundColor(selected.isEmpty ? Color.secondary : .red)
+                            .disabled(selected.isEmpty)
+                    }
+                }
+                Section(footer: Text("Удаление из исключений снова разрешает автоподмену. Треки останутся в медиатеке Spotify.")) {
+                    if editing {
+                        ForEach(tracks) { track in selectableRow(track) }
+                    } else {
+                        ForEach(tracks) { track in label(track) }
+                            .onDelete { offsets in
+                                remove(Set(offsets.map { tracks[$0].id }))
+                            }
+                    }
+                }
+            }
+        }
+        .eeveeSettingsStyle()
+        .onAppear(perform: refresh)
+        .alert(isPresented: $confirming) {
+            Alert(title: Text("Убрать из исключений?"),
+                  message: Text("Выбрано треков — \(selected.count)."),
+                  primaryButton: .destructive(Text("Удалить")) { remove(selected) },
+                  secondaryButton: .cancel(Text("Отмена")))
+        }
     }
 }

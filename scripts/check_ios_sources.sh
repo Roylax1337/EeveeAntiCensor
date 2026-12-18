@@ -12,13 +12,4 @@ clang "${objc[@]}" "$c/SpeedPitch/SpeedPitchEngine.m"
 swift=(-target "$target" -sdk "$sdk" -module-cache-path "$root/.eac-cache")
 swiftc -frontend -parse "${swift[@]}" "$k/KaraokeHooks.x.swift" "$k/KaraokePlaybackTracker.swift" \
     "$src/EeveeSpotify/EACRows.x.swift" "$src/EeveeSpotify/Settings/Views/EeveeSettingsView.swift"
-swiftc -typecheck "${swift[@]}" -I "$c/EACBridge" - <<'SWIFT'
-import EACBridge
-func checkObserver(_ state: AnyObject, _ queue: AnyObject) {
-    EACStartUI()
-    EACSetReplacementEnabled(EACReplacementEnabled())
-    EACObserveState(state)
-    EACQueueChanged(queue)
-}
-SWIFT
-echo 'Clang syntax, Swift parsing and observer bridge type check passed'
+echo 'Clang syntax and Swift parsing passed'

@@ -124,19 +124,36 @@ static BOOL confirmed(NSDictionary *pair) {
     if ([[[_byID objectForKey:sid] lastPathComponent] isEqual:@"30212997"]) {
         [self rememberRow:sid title:@"Хата" artists:@[@"Yanix", @"ATL"]];
     }
+    // Beta 1 stored only IDs. Recover display names from verified pairs
+    // without reading the mutable, main-thread-only row index.
+    NSMutableDictionary *displayNames = [NSMutableDictionary dictionary];
+    if ([[_byID objectForKey:@"4urwKQrRumxyl1uhkmHJsI"] isEqual:known])
+        [displayNames setObject:@{@"title":@"Перевес", @"artist":@"163ONMYNECK, SEEMEE"}
+                         forKey:@"4urwKQrRumxyl1uhkmHJsI"];
     // Other verified pairs can already provide a distinct Spotify title.
     for (id pair in array(matches)) {
         if (![pair isKindOfClass:NSDictionary.class] ||
             !confirmed(pair)) continue;
         NSString *key = text([pair objectForKey:@"spotify_id"]);
         if (![[[_byID objectForKey:key] lastPathComponent] isEqual:[pair objectForKey:@"yandex_id"]]) continue;
+        NSString *title = text([pair objectForKey:@"spotify_title"]);
+        if (title.length && title.length <= 512) {
+            NSMutableArray *names = [NSMutableArray array];
+            for (id artist in array([pair objectForKey:@"artists"])) {
+                if (text(artist).length && text(artist).length <= 512) [names addObject:artist];
+                if (names.count == 16) break;
+            }
+            [displayNames setObject:@{@"title":title, @"artist":[names componentsJoinedByString:@", "]} forKey:key];
+        }
         [self rememberRow:key title:[pair objectForKey:@"spotify_title"] artists:[pair objectForKey:@"artists"]];
     }
+    _displayNames = [displayNames copy];
     // Only new names observed on this device need persistence.
     [_learned removeAllObjects];
     return self;
 }
 
+- (NSDictionary *)displayNameForID:(NSString *)spotifyID { return [_displayNames objectForKey:spotifyID]; }
 - (NSUInteger)count { return _count; }
 - (NSUInteger)pairCount { return _byID.count; }
 

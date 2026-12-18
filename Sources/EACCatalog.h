@@ -4,7 +4,7 @@
 // Playback indexes are immutable. After publication only the UI thread
 // reads or updates the separate list of Spotify display names.
 @interface EACCatalog : NSObject {
-    NSDictionary *_byID, *_byTitle, *_byArtist, *_rejectedTitles;
+    NSDictionary *_byID, *_byTitle, *_byArtist, *_rejectedTitles, *_displayNames;
     NSSet *_rejectedIDs;
     NSMutableDictionary *_rowTitles, *_learned;
     NSUInteger _count;
@@ -12,6 +12,7 @@
 - (instancetype)initWithRows:(NSArray *)rows matches:(NSArray *)matches;
 - (NSUInteger)count;
 - (NSUInteger)pairCount;
+- (NSDictionary *)displayNameForID:(NSString *)spotifyID;
 - (NSURL *)lookup:(NSString *)spotifyID title:(NSString *)title artists:(NSArray *)artists;
 // List cells often expose only a title and subtitle. Playback still requires an ID.
 - (BOOL)rememberRow:(NSString *)spotifyID title:(NSString *)title artists:(NSArray *)artists;

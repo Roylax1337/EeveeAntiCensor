@@ -31,6 +31,15 @@ cat > "$out/Observer.swift" <<'SWIFT'
 import Foundation
 import EeveeSpotifyC
 import EACBridge
+func checkObserver(_ state: AnyObject, _ queue: AnyObject) {
+    EACReadExclusions { (rows: [[String: String]]) in
+        EACRemoveExclusions(rows.compactMap { $0["id"] })
+    }
+    EACStartUI()
+    EACSetReplacementEnabled(EACReplacementEnabled())
+    EACObserveState(state)
+    EACQueueChanged(queue)
+}
 func publishSavedLyrics(trackId: String) {}
 func writeDebugLog(_ message: String) {}
 func karaokeDumpClassMethods(_ label: String, of object: AnyObject?) {}
@@ -44,7 +53,7 @@ final class KaraokeGestureTrigger {
 }
 SWIFT
 sed -n '/^@objc final class EeveeKaraokeObserver:/,/^}/p' "$src/Karaoke/KaraokeHooks.x.swift" >> "$out/Observer.swift"
-grep -q 'EACQueueChanged(queue)' "$out/Observer.swift"
+grep -q 'queueDidChange.*EACQueueChanged(queue)' "$out/Observer.swift"
 grep -q 'EACObserveState(state)' "$src/Karaoke/KaraokePlaybackTracker.swift"
 swiftc "${flags[@]}" -typecheck -I "$c/EACBridge" -I "$c/include" \
     "$out/Observer.swift" "$src/Karaoke/KaraokePlaybackTracker.swift" \
@@ -56,10 +65,14 @@ grep -q 'EACStatusView()' "$src/Settings/Views/EeveeSettingsView.swift"
 cat > "$out/Style.swift" <<'SWIFT'
 import SwiftUI
 enum EeveeTheme { static let accent = Color.green }
+enum SettingsNavigator {
+    static func push<V: View>(_ view: V, title: String) {}
+}
 struct ChevronRightView: View { var body: some View { EmptyView() } }
 SWIFT
 sed -n '/^struct EeveeSettingsStyle:/,/^struct SettingsHero:/ { /^struct SettingsHero:/!p; }' \
     "$src/Settings/Shared/Design/EeveeStyle.swift" >> "$out/Style.swift"
+sed -n '/^struct SettingsLink</,/^}/p' "$src/Settings/Shared/Design/EeveeStyle.swift" >> "$out/Style.swift"
 if [[ $(uname -s) == Darwin ]]; then
     swiftc "${flags[@]}" -typecheck -I "$c/EACBridge" "$view" "$out/Style.swift"
     echo "SwiftUI status view type check passed"

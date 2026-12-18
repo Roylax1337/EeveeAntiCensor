@@ -63,6 +63,9 @@ static void checkReviewedVersions(void) {
     ];
     EACCatalog *c = [[EACCatalog alloc] initWithRows:@[row(@"1", @"Song", @"Artist")] matches:pairs];
     assert(c.pairCount == 1);
+    assert([[[c displayNameForID:known] objectForKey:@"title"] isEqual:@"Song - Remix"]);
+    assert([[[c displayNameForID:known] objectForKey:@"artist"] isEqual:@"Artist"]);
+    assert(![c displayNameForID:unknown]);
     assert(![c lookup:unknown title:@"Song" artists:@[@"Artist"]]);
     assert(![c matchRow:unknown lines:@[@"Song - Remix • Artist"]]);
     assert(![c matchRow:nil lines:@[@"Song • Artist"]]);

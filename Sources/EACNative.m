@@ -24,6 +24,9 @@ static NSString *const modeKey = @"EACSpotifyOnly";
 static NSString *const exclusionsKey = @"EACExcludedTrackIDs";
 // Owned by the serial player queue. Never consulted from the render callback.
 static NSMutableSet<NSString *> *excludedIDs;
+static NSString *const namesKey = @"EACExcludedTrackNames";
+static NSMutableDictionary<NSString *, NSDictionary *> *excludedNames;
+static BOOL currentAvailable;
 static atomic_uint generation;
 static atomic_uint queueRevision;
 static atomic_uint outputRevision, installedOutput;
@@ -189,7 +192,7 @@ static NSURLSession *session;
 static void prepare(NSString *key);
 
 static NSURL *lookup(NSString *key, NSDictionary *info) {
-    if (!key || [excludedIDs containsObject:key]) return nil;
+    if (!key) return nil;
     return [catalog lookup:key title:info[@"title"] artists:info[@"artists"]];
 }
 
@@ -198,9 +201,25 @@ static void displayMatch(NSString *sid, NSDictionary *info) {
     dispatch_async(dispatch_get_main_queue(), ^{ EACDisplayMatch(index, sid, info); });
 }
 
+// A title may arrive after the ID, including for exclusions from beta 1.
+static void rememberExcluded(NSString *key, NSDictionary *info) {
+    if (!key || ![excludedIDs containsObject:key] || !info[@"title"]) return;
+    NSArray *artists = [NSOrderedSet orderedSetWithArray:info[@"artists"] ?: @[]].array;
+    NSDictionary *name = @{@"title":info[@"title"], @"artist":[artists componentsJoinedByString:@", "]};
+    if ([excludedNames[key] isEqual:name]) return;
+    excludedNames[key] = name;
+    [NSUserDefaults.standardUserDefaults setObject:excludedNames forKey:namesKey];
+}
+
 static void updateLinks(void) {
     NSURL *now = lookup(current, currentInfo);
     NSURL *next = lookup(upcoming, upcomingInfo);
+    // Availability is independent of permission to use this source.
+    currentAvailable = now != nil;
+    if (now && current) displayMatch(current, currentInfo);
+    if (next && upcoming && ![current isEqual:upcoming]) displayMatch(upcoming, upcomingInfo);
+    if (current && [excludedIDs containsObject:current]) now = nil;
+    if (upcoming && [excludedIDs containsObject:upcoming]) next = nil;
     if (currentLink && ![currentLink isEqual:now]) {
         decodeFailed = NO;
         install(nil, 0, 0, activeTag, false);
@@ -212,9 +231,8 @@ static void updateLinks(void) {
     }
     currentLink = now;
     upcomingLink = next;
-    // List rows often lack the ID. Pass value snapshots, never player objects.
-    if (now && current) displayMatch(current, currentInfo);
-    if (next && upcoming && ![current isEqual:upcoming]) displayMatch(upcoming, upcomingInfo);
+    rememberExcluded(current, currentInfo);
+    if (![current isEqual:upcoming]) rememberExcluded(upcoming, upcomingInfo);
     for (NSURL *url in failures.allKeys) {
         if (![url isEqual:now] && ![url isEqual:next]) [failures removeObjectForKey:url];
     }
@@ -503,6 +521,8 @@ static void initialize(void) {
         dispatch_async(work, ^{
             NSArray *saved = [NSUserDefaults.standardUserDefaults stringArrayForKey:exclusionsKey];
             excludedIDs = [NSMutableSet setWithArray:saved ?: @[]];
+            excludedNames = [[NSUserDefaults.standardUserDefaults dictionaryForKey:namesKey] mutableCopy]
+                            ?: [NSMutableDictionary new];
             NSFileManager *fm = NSFileManager.defaultManager;
             folder = [[fm URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject
                       URLByAppendingPathComponent:@"EACNative" isDirectory:YES];
@@ -562,17 +582,52 @@ void EACSetReplacementEnabled(bool enabled) {
     });
 }
 
+// Apply all changes on the same queue as track switches and downloads.
+// Removing unrelated entries must never reset the running audio synchronizer.
+static void removeExclusions(NSArray<NSString *> *keys) {
+    NSSet *removed = [NSSet setWithArray:keys];
+    if (![removed intersectsSet:excludedIDs]) return;
+    BOOL refreshCurrent = current && [excludedIDs containsObject:current] && [removed containsObject:current];
+    BOOL refreshNext = upcoming && [excludedIDs containsObject:upcoming] && [removed containsObject:upcoming];
+    [excludedIDs minusSet:removed];
+    [excludedNames removeObjectsForKeys:keys];
+    [NSUserDefaults.standardUserDefaults setObject:excludedIDs.allObjects forKey:exclusionsKey];
+    [NSUserDefaults.standardUserDefaults setObject:excludedNames forKey:namesKey];
+    if (!refreshCurrent && !refreshNext) return;
+    updateLinks();
+    if (refreshCurrent && playing && !EACReady()) prepare(current);
+    if (refreshNext && ![current isEqual:upcoming]) prepare(upcoming);
+}
+
+void EACRemoveExclusions(NSArray<NSString *> *keys) {
+    initialize();
+    NSArray *snapshot = [keys copy];
+    dispatch_async(work, ^{ removeExclusions(snapshot); });
+}
+
+void EACReadExclusions(void (^completion)(NSArray<NSDictionary<NSString *, NSString *> *> *)) {
+    initialize();
+    dispatch_async(work, ^{
+        NSMutableArray *rows = [NSMutableArray arrayWithCapacity:excludedIDs.count];
+        for (NSString *key in excludedIDs) {
+            NSDictionary *name = excludedNames[key] ?: [catalog displayNameForID:key];
+            [rows addObject:@{@"id":key, @"title":name[@"title"] ?: @"", @"artist":name[@"artist"] ?: @""}];
+        }
+        NSArray *snapshot = [rows copy];
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(snapshot); });
+    });
+}
+
 void EACSetTrackExcluded(NSString *key, bool excluded) {
     initialize();
     dispatch_async(work, ^{
         // A menu can stay open across a skip. Never apply it to the next song.
         if (key.length != 22 || ![key isEqual:current] || activeTag != atomic_load(&generation) ||
             [excludedIDs containsObject:key] == excluded) return;
-        if (excluded) [excludedIDs addObject:key];
-        else [excludedIDs removeObject:key];
+        if (!excluded) { removeExclusions(@[key]); return; }
+        [excludedIDs addObject:key];
         updateLinks(); // Also drops installed PCM and any queued preview for this ID.
         [NSUserDefaults.standardUserDefaults setObject:excludedIDs.allObjects forKey:exclusionsKey];
-        if (!excluded && playing && !EACReady()) prepare(current);
         if (![current isEqual:upcoming]) prepare(upcoming);
     });
 }
@@ -599,14 +654,14 @@ static EACPhase currentPhase(void) {
 }
 
 void EACReadStatus(void (^completion)(EACStatus)) {
-    EACReadPlayerStatus(^(EACStatus status, NSString *key, bool excluded) {
+    EACReadPlayerStatus(^(EACStatus status, NSString *key, bool excluded, bool available) {
         completion(status);
     });
 }
 
-void EACReadPlayerStatus(void (^completion)(EACStatus, NSString *, bool)) {
+void EACReadPlayerStatus(void (^completion)(EACStatus, NSString *, bool, bool)) {
     if (NSClassFromString(@"EACProbe") || NSClassFromString(@"EACLoadIndicator")) {
-        dispatch_async(dispatch_get_main_queue(), ^{ completion((EACStatus){0, EACConflict}, nil, false); });
+        dispatch_async(dispatch_get_main_queue(), ^{ completion((EACStatus){0, EACConflict}, nil, false, false); });
         return;
     }
     initialize();
@@ -614,6 +669,7 @@ void EACReadPlayerStatus(void (^completion)(EACStatus, NSString *, bool)) {
         int count = catalog ? (int)catalog.count : (catalogFailed ? -1 : 0);
         EACStatus snapshot = {count, currentPhase()};
         NSString *key = activeTag == atomic_load(&generation) ? current : nil;
+        bool available = key && currentAvailable;
         bool excluded = key && [excludedIDs containsObject:key];
         dispatch_async(dispatch_get_main_queue(), ^{
             EACStatus visible = snapshot;
@@ -627,7 +683,7 @@ void EACReadPlayerStatus(void (^completion)(EACStatus, NSString *, bool)) {
                     [key isEqual:EACRowID(info[MPNowPlayingInfoPropertyExternalContentIdentifier])])
                     visible.phase = EACPaused;
             }
-            completion(visible, key, excluded);
+            completion(visible, key, excluded, available);
         });
     });
 }

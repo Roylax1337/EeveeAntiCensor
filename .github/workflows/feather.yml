@@ -39,9 +39,9 @@ jobs:
       - name: Upload verified package and checksum
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: EeveeAntiCensor-1.0.0-beta.1
+          name: EeveeAntiCensor-1.0.0-beta.2
           if-no-files-found: error
           retention-days: 3
           path: |
-            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-1.0.0-beta.1.deb
-            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-1.0.0-beta.1.deb.sha256
+            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-1.0.0-beta.2.deb
+            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-1.0.0-beta.2.deb.sha256

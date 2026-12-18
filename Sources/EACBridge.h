@@ -1,4 +1,8 @@
 #pragma once
+#import <Foundation/Foundation.h>
+
+void EACReadExclusions(void (^ _Nonnull completion)(NSArray<NSDictionary<NSString *, NSString *> *> * _Nonnull rows));
+void EACRemoveExclusions(NSArray<NSString *> * _Nonnull keys);
 void EACObserveState(id _Nonnull state);
 void EACQueueChanged(id _Nonnull queue);
 
