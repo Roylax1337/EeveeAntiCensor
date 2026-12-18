@@ -1,0 +1,65 @@
+#import "EACCatalog.h"
+#include <assert.h>
+#include <stdio.h>
+
+static NSString *const unknown = @"0000000000000000000000";
+static NSString *const known = @"1111111111111111111111";
+
+static NSDictionary *row(NSString *key, NSString *name, NSString *artist) {
+    return @{@"id":key, @"t":name, @"a":@[artist],
+             @"url":[@"https://raw.githubusercontent.com/Hazzz895/FckCensorData/refs/heads/main/tracks/"
+                     stringByAppendingString:key]};
+}
+
+static void checkLookup(void) {
+    NSArray *rows = @[row(@"1", @"Зелёный лёд", @"Артист"),
+                      row(@"2", @"Песня", @"Группа"),
+                      row(@"3", @"Песня", @"Группа"),
+                      row(@"4", @"Песня", @"Другой"),
+                      row(@"5", @"A & B", @"ONE"),
+                      @{@"id":@"6", @"url":@"https://example.org/tracks/6",
+                        @"t":@"Wrong", @"a":@[@"Artist"]}, NSNull.null];
+    NSArray *matches = @[@{@"spotify_id":known, @"yandex_id":@"3", @"status":@"verified_review"},
+                         @{@"spotify_id":unknown, @"yandex_id":@"3", @"status":@"unverified"}];
+    EACCatalog *c = [[EACCatalog alloc] initWithRows:rows matches:matches];
+    assert(c.count == 5 && c.pairCount == 1);
+    assert([[[c lookup:known title:@"A B" artists:@[@"ONE"]] lastPathComponent] isEqual:@"3"]);
+    assert([[[c lookup:known title:nil artists:nil] lastPathComponent] isEqual:@"3"]);
+    assert([[[c lookup:unknown title:@"ЗЕЛЕНЫЙ-ЛЕД!" artists:@[@"артист"]] lastPathComponent] isEqual:@"1"]);
+    assert([[[c lookup:unknown title:@"Зел*** лед" artists:@[@"артист"]] lastPathComponent] isEqual:@"1"]);
+    assert([[[c lookup:unknown title:@"A &amp; B" artists:@[@"one"]] lastPathComponent] isEqual:@"5"]);
+    assert([[[c lookup:unknown title:@"Песня" artists:@[@"Другой"]] lastPathComponent] isEqual:@"4"]);
+    assert(![c lookup:unknown title:@"Песня" artists:@[@"Группа"]]);
+    assert(![c lookup:unknown title:@"П*я" artists:@[@"Группа"]]);
+    assert(![c lookup:unknown title:@"***" artists:@[@"Другой"]]);
+    assert(![c lookup:unknown title:@"Песня" artists:@[]]);
+    assert(![c lookup:unknown title:@"Песня" artists:@[@"Чужой"]]);
+    assert(![c lookup:unknown title:@"Wrong" artists:@[@"Artist"]]);
+    assert(![c lookup:nil title:@"Песня" artists:@[@"Другой"]]);
+}
+
+static void checkFeed(void) {
+    NSString *markdown = @"| [Нежная](https://music.yandex.ru/track/12) | [Исполнитель](https://music.yandex.ru/artist/123) |";
+    NSString *html = @"<tr><td><a href=\"https://music.yandex.ru/track/12\">Нежная</a></td>"
+                       "<td><a href=\"https://music.yandex.ru/artist/123\">Исполнитель</a></td></tr>";
+    NSMutableDictionary *store = [NSMutableDictionary dictionaryWithDictionary:@{
+        @"trackIds":@[@{@"id":@12}], @"urlTemplate":@"raw.githubusercontent.com/fcensor-data/FkCensorData_23/refs/heads/main/tracks/%%"}];
+    NSDictionary *manifest = @{@"sources":@[@{@"tracksStorages":@[store]}]};
+    NSArray *rows = EACCommunityRows(markdown, manifest, NO);
+    assert(rows.count == 1 && [rows isEqual:EACCommunityRows(html, manifest, YES)]);
+    [store setObject:@[@13] forKey:@"trackIds"];
+    assert(!EACCommunityRows(markdown, manifest, NO).count);
+    [store setObject:@{@"12":@{}} forKey:@"tracks"];
+    assert(EACCommunityRows(markdown, manifest, NO).count == 1);
+    [store setObject:@"raw.githubusercontent.com/other/data/refs/heads/main/tracks/%%" forKey:@"urlTemplate"];
+    assert(!EACCommunityRows(markdown, manifest, NO).count);
+    assert(!EACCommunityRows(markdown, nil, NO).count);
+}
+
+int main(void) {
+    @autoreleasepool {
+        checkLookup();
+        checkFeed();
+        puts("Catalog lookup, ambiguity, source formats and URL checks passed");
+    }
+}
