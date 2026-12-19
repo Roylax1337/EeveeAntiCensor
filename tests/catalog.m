@@ -207,6 +207,10 @@ static void checkAlternateSpellings(void) {
     EACCatalog *c = [[EACCatalog alloc] initWithRows:rows matches:nil];
     NSURL *track = [c lookup:sid title:nil artists:nil];
     assert([track.lastPathComponent isEqual:@"117219738"]);
+    assert([c useTransientSyncForID:sid source:track decodedSeconds:153.626]);
+    assert(![c useTransientSyncForID:unknown source:track decodedSeconds:153.626]);
+    assert(![c useTransientSyncForID:sid source:track decodedSeconds:154.6]);
+    assert(![c useTransientSyncForID:sid source:[NSURL URLWithString:@"https://example.org/117219738"] decodedSeconds:153.6]);
     assert([[c matchRow:sid lines:@[]] isEqual:track]);
     assert([[[c displayNameForID:sid] objectForKey:@"artist"] isEqual:@"Slava KPSS"]);
     for (NSString *artist in @[@"Слава КПСС", @"Slava KPSS", @"SlavaKPSS", @"Слава К.П.С.С.",
@@ -235,6 +239,7 @@ static void checkAlternateSpellings(void) {
     NSArray *rejected = @[@{@"spotify_id":sid, @"spotify_title":@"Кайфоград", @"artists":@[@"Слава КПСС"],
                             @"yandex_id":@"117219738", @"status":@"Не совпадает"}];
     c = [[EACCatalog alloc] initWithRows:rows matches:rejected];
+    assert(![c useTransientSyncForID:sid source:track decodedSeconds:153.6]);
     assert(![c lookup:sid title:@"Кайфоград" artists:@[@"Slava KPSS"]]);
     assert(![c matchRow:nil lines:@[@"Кайфо-град • Slava KPSS"]]);
     assert(![c matchRow:sid lines:@[]]);

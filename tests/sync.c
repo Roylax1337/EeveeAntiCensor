@@ -20,6 +20,62 @@ static void fill(unsigned at) {
     fillBuffer(at, N);
 }
 
+// Keep the transients but mix in different low-frequency content. The
+// stereo waveform alone no longer provides enough evidence for a lock.
+static void mixBuffer(unsigned at, unsigned n) {
+    fillBuffer(at, n);
+    for (unsigned j = 0; j < n; ++j) {
+        float angle = (at+j)*.012f;
+        left[j] = .6f*left[j] + .38f*sinf(angle);
+        right[j] = .6f*right[j] + .38f*cosf(angle);
+    }
+}
+
+static void checkTransientSync(void) {
+    const unsigned sizes[] = {64, 128, 480, 1024, 4096};
+    EACIndex(pcm, Frames, marks);
+    for (unsigned rate = 44100; rate <= 48000; rate += 3900) {
+        unsigned base = 2*rate;
+        EACSync initial = {.pcm=pcm, .marks=marks, .length=Frames, .rate=rate, .cursor=base};
+        for (unsigned k = 0; k < sizeof sizes / sizeof *sizes; ++k) {
+            unsigned n = sizes[k];
+            for (int sign = -1; sign <= 1; sign += 2) {
+                EACSync s = initial;
+                s.transients = true;
+                int shift = sign*(int)(rate*95/100);
+                s.cursor += shift;
+                for (unsigned i = 0; i < rate; i += n) {
+                    mixBuffer(base+i, n);
+                    float a = left[0], b = right[n-1];
+                    if (EACReplace(&s, left, right, n)) {
+                        assert(i+n >= 6*1024 && s.hits == 4 && s.cursor == base+i+n);
+                        assert(s.gain > .4f && s.gain < .8f);
+                        assert(fabsf(left[0] - pcm[2*(base+i)]*s.gain/32768.f) < 1e-5f);
+                        break;
+                    }
+                    assert(left[0] == a && right[n-1] == b);
+                    assert(s.cursor == (int64_t)base+i+n+shift);
+                }
+                assert(s.hits == 4);
+            }
+        }
+
+        // A single repeated beat (~100 ms) followed by different audio
+        // must never confirm the wrong position. Also check the opt-in.
+        for (int enabled = 0; enabled <= 1; ++enabled) {
+            EACSync s = initial;
+            s.transients = enabled;
+            for (unsigned i = 0; i < 16; ++i) {
+                mixBuffer(base+i*N + (enabled && i >= 10 ? rate*12 : 0), N);
+                float before = left[0];
+                assert(!EACReplace(&s, left, right, N) && left[0] == before);
+                if (enabled && i == 9) assert(s.mix.windows >= 4);
+            }
+            assert(s.cursor == base+16*N && s.mix.windows == 0);
+        }
+    }
+}
+
 // Isolated matching sounds from later in the recording must not add up
 // to a permanent clock jump. The actual matching stream starts at block 4.
 static void checkFalseStarts(void) {
@@ -128,6 +184,7 @@ int main(void) {
         seed = 1664525u * seed + 1013904223u;
         pcm[i] = (int16_t)(seed >> 16);
     }
+    checkTransientSync();
     checkFalseStarts();
     checkIntro();
     checkSeeks();
@@ -203,5 +260,5 @@ int main(void) {
     s = (EACSync){.pcm=pcm, .length=Frames, .rate=48000, .warmStart=true};
     fill(0);
     assert(!EACReplace(&s, left, right, N));
-    puts("False starts, 96 interrupted sweeps, 256 seek cases, 49 local offsets, warm starts, ambiguity, silence and end checks passed");
+    puts("Mix differences, repeated beats, false starts, 96 interrupted sweeps, 256 seek cases, 49 local offsets, warm starts, ambiguity, silence and end checks passed");
 }

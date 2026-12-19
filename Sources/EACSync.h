@@ -3,6 +3,15 @@
 #include <stdint.h>
 
 enum { EACStride = 64 };
+// Independent evidence collected at one fixed offset across callbacks.
+// Contains no audio, allocations or pointers into a previous input buffer.
+typedef struct {
+    int64_t next;
+    unsigned sweep, count, windows;
+    float xx, yy, xy, early, late;
+    float du, dv, dprod, sum, gap, sourcePower, playerPower;
+} EACTransientMatch;
+
 // One immutable decoded track, stereo interleaved S16 at the device rate.
 // Only the render thread mutates the cursor. No files or allocations there.
 typedef struct {
@@ -12,7 +21,8 @@ typedef struct {
     int64_t candidate; // next source position for a provisional match (hits 1–3)
     unsigned rate, sweep, hits; // four verified windows lock until the host resets the cursor
     float gain;
-    bool warmStart;
+    bool warmStart, transients;
+    EACTransientMatch mix;
     const int16_t *next;
     unsigned nextFrames, nextTrim, revision;
 } EACSync;

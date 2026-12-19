@@ -16,6 +16,8 @@
 - (instancetype)initWithRows:(NSArray *)rows matches:(NSArray *)matches durations:(NSDictionary *)durations;
 - (NSUInteger)count;
 - (NSUInteger)pairCount;
+// Additional audio verification is allowed only for a tested recording pair.
+- (BOOL)useTransientSyncForID:(NSString *)spotifyID source:(NSURL *)source decodedSeconds:(double)seconds;
 - (NSDictionary *)displayNameForID:(NSString *)spotifyID;
 - (NSURL *)lookup:(NSString *)spotifyID title:(NSString *)title artists:(NSArray *)artists;
 - (NSURL *)lookup:(NSString *)spotifyID title:(NSString *)title artists:(NSArray *)artists durationMS:(double)duration;

@@ -57,7 +57,7 @@ bool EACRender(float **lanes, unsigned channels, unsigned frames, double rate) {
     return ok;
 }
 
-static void install(EACDecodedTrack *track, unsigned rate, double seconds, unsigned tag, bool warm) {
+static void install(EACDecodedTrack *track, unsigned rate, double seconds, unsigned tag, bool warm, bool transients) {
     if (tag != atomic_load(&generation)) return;
     atomic_store(&ready, false);
     while (atomic_flag_test_and_set(&busy)) [NSThread sleepForTimeInterval:.001];
@@ -66,7 +66,8 @@ static void install(EACDecodedTrack *track, unsigned rate, double seconds, unsig
     preview = nil;
     cursor = (EACSync){.pcm = owner.pcm.bytes, .length = owner.pcm.length / 4,
                        .marks = owner.marks.bytes,
-                       .cursor = llround(seconds * rate), .rate = rate, .warmStart = warm};
+                       .cursor = llround(seconds * rate), .rate = rate, .warmStart = warm,
+                       .transients = transients};
     installed = tag;
     atomic_store(&installedOutput, activeOutput);
     atomic_flag_clear(&busy);
@@ -237,7 +238,7 @@ static void updateLinks(void) {
     if (upcoming && [excludedIDs containsObject:upcoming]) next = nil;
     if (currentLink && ![currentLink isEqual:now]) {
         decodeFailed = NO;
-        install(nil, 0, 0, activeTag, false);
+        install(nil, 0, 0, activeTag, false, false);
     }
     if (upcomingLink && ![upcomingLink isEqual:next]) {
         while (atomic_flag_test_and_set(&busy)) [NSThread sleepForTimeInterval:.001];
@@ -352,7 +353,9 @@ static void prepare(NSString *key) {
     } else if (isCurrent && !EACReady() && activeTag == atomic_load(&generation)) {
         decodeFailed = NO;
         double seconds = anchor + MAX(0, NSProcessInfo.processInfo.systemUptime - stamp);
-        install(track, sampleRate, seconds, activeTag, warm);
+        BOOL transients = [catalog useTransientSyncForID:key source:url
+                                          decodedSeconds:track.pcm.length / (4.0 * sampleRate)];
+        install(track, sampleRate, seconds, activeTag, warm, transients);
         // A queue update may have arrived while this track was downloading.
         if (EACReady() && upcoming && ![upcoming isEqual:current])
             dispatch_async(work, ^{ prepare(upcoming); });
@@ -558,7 +561,7 @@ static void refreshOutput(unsigned revision, unsigned attempt) {
     activeOutput = revision;
     unsigned previousRate = sampleRate;
     updateRate();
-    if (!attempt || previousRate != sampleRate) install(nil, 0, 0, activeTag, false);
+    if (!attempt || previousRate != sampleRate) install(nil, 0, 0, activeTag, false, false);
     if (atomic_load(&interrupted)) return;
     if (playing && sampleRate && !EACReady()) prepare(current);
     static const unsigned delaysMS[] = {200, 600, 1500};
@@ -647,7 +650,7 @@ void EACSetReplacementEnabled(bool enabled) {
     atomic_store(&spotifyOnly, !enabled);
     [NSUserDefaults.standardUserDefaults setBool:!enabled forKey:modeKey];
     dispatch_async(work, ^{
-        install(nil, 0, 0, activeTag, false);
+        install(nil, 0, 0, activeTag, false, false);
         if (!enabled || atomic_load(&spotifyOnly)) return;
         updateRate();
         if (playing) prepare(current);
@@ -821,7 +824,7 @@ void EACObserveState(id state) {
             anchor = seconds;
             stamp = now;
             if (!play) {
-                install(nil, 0, 0, tag, false);
+                install(nil, 0, 0, tag, false, false);
                 return;
             }
             updateRate();

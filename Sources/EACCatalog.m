@@ -2,6 +2,9 @@
 #import "EACStorage.h"
 #include <math.h>
 
+static NSString *const kaifID = @"2zwC5ILW4sf0YX9oeb4xD1";
+static NSString *const kaifSource = @"117219738";
+
 static NSString *text(id value) {
     return [value isKindOfClass:NSString.class] ? value : @"";
 }
@@ -212,8 +215,7 @@ static NSCharacterSet *rowControls(void) {
     }
     // Public Spotify metadata uses "Slava KPSS". Support compact rows with
     // only a URI, but never override a reviewed mapping or hard-code a URL.
-    NSString *kaifID = @"2zwC5ILW4sf0YX9oeb4xD1";
-    NSURL *kaif = [links objectForKey:@"117219738"];
+    NSURL *kaif = [links objectForKey:kaifSource];
     if (kaif && ![ids objectForKey:kaifID]) {
         for (NSDictionary *entry in [titles objectForKey:normalize(@"Кайфоград")]) {
             if ([kaif isEqual:[entry objectForKey:@"url"]] &&
@@ -320,6 +322,13 @@ static NSArray *albumKey(NSString *title, NSString *artist) {
 - (NSDictionary *)displayNameForID:(NSString *)spotifyID { return [_displayNames objectForKey:spotifyID]; }
 - (NSUInteger)count { return _count; }
 - (NSUInteger)pairCount { return _byID.count; }
+
+- (BOOL)useTransientSyncForID:(NSString *)spotifyID source:(NSURL *)source decodedSeconds:(double)seconds {
+    // Кайфоград has different low-frequency content in the two releases.
+    // Allow codec padding, but never opt in via a title match or a new ID.
+    return [spotifyID isEqual:kaifID] && [source.lastPathComponent isEqual:kaifSource] &&
+           [source isEqual:[_byID objectForKey:spotifyID]] && fabs(seconds - 153.6) <= .25;
+}
 
 - (NSURL *)lookup:(NSString *)spotifyID title:(NSString *)title artists:(NSArray *)artists {
     return [self lookup:spotifyID title:title artists:artists durationMS:0];

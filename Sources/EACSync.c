@@ -185,6 +185,114 @@ static bool copyLocked(const EACSync *s, int64_t at, float *left, float *right, 
     return true;
 }
 
+// Alternate verifier for editions with different bass/phase. A short
+// difference of the summed channels emphasizes timing of attacks.
+static inline float attack(const int16_t *p) {
+    return (p[6]+p[7]-p[0]-p[1]) * (1.f/32768);
+}
+
+static int64_t findAttack(const EACSync *s, int64_t clock, const float *l,
+                          const float *r, unsigned n, unsigned sweep) {
+    enum { Samples = 64 };
+    float x[Samples], energy = 0;
+    unsigned idx[Samples];
+    for (unsigned i = 0; i < Samples; ++i) {
+        unsigned j = i * (n-4)/(Samples-1);
+        idx[i] = 2*j;
+        x[i] = (l[j+3]+r[j+3])-(l[j]+r[j]);
+        energy += x[i]*x[i];
+    }
+    if (!(energy > 1e-6f)) return -1;
+    // Check about a second on either side in bounded slices. The work
+    // per input frame stays bounded even on short Bluetooth buffers.
+    int band = n < 4096 ? 8*(int)n : 32768;
+    int count = 1 + (int)s->rate / band;
+    unsigned order = sweep % (2*count+1);
+    int offset = (int)(order+1)/2 * (order%2 ? 1 : -1);
+    int64_t start = clock + offset*band - band/2;
+    int64_t end = start+band;
+    if (start < clock-s->rate) start = clock-s->rate;
+    if (end > clock+s->rate+1) end = clock+s->rate+1;
+    int64_t best = -1;
+    float peak = 0, runner = 0;
+    for (int64_t j = start; j < end; ++j) {
+        if (j < 0 || j > s->length - n) continue;
+        const int16_t *p = s->pcm + 2*j;
+        float xy = 0, yy = 0;
+        for (unsigned i = 0; i < Samples; ++i) {
+            float y = attack(p+idx[i]);
+            xy += x[i]*y;
+            yy += y*y;
+        }
+        if (xy <= 0 || yy < 1e-6f) continue;
+        float v = xy/sqrtf(energy*yy);
+        if (v > peak) {
+            if (j > best+5) runner = peak;
+            peak = v;
+            best = j;
+        } else if (j > best+5 && v > runner) runner = v;
+    }
+    // A peak is only a proposal. Reject competing peaks in this band.
+    float threshold = n < 128 ? .65f : .52f;
+    return peak >= threshold && peak-runner > .01f ? best : -1;
+}
+
+// Validate six disjoint windows at the proposed offset. Compare both
+// short differences and require a clear advantage over nearby offsets.
+// Estimate the level on the original stereo audio, not the filtered signal.
+static int64_t verifyAttacks(EACSync *s, int64_t clock, const float *l,
+                             const float *r, unsigned n) {
+    enum { Window = 1024, Required = 6 };
+    EACTransientMatch *m = &s->mix;
+    int64_t at = m->next;
+    if (!m->count && !m->windows)
+        at = findAttack(s, clock, l, r, n, m->sweep++);
+    if (at < 0 || at > s->length - n) goto reject;
+
+    const int16_t *p = s->pcm + at*2;
+    for (unsigned i = 6; i+9 < n; ++i) {
+        const int16_t *q = p + i*2;
+        float x = (l[i+3]+r[i+3])-(l[i]+r[i]), y = attack(q);
+        float u = (l[i+1]-l[i])+(r[i+1]-r[i]);
+        float v = (q[2]+q[3]-q[0]-q[1])*(1.f/32768);
+        m->du += u*u;
+        m->dv += v*v;
+        m->dprod += u*v;
+        m->xx += x*x;
+        m->yy += y*y;
+        m->xy += x*y;
+        m->early += x*attack(q-12);
+        m->late += x*attack(q+12);
+        float a = q[0]/32768.f, b = q[1]/32768.f;
+        m->sourcePower += a*a + b*b;
+        m->playerPower += l[i]*l[i] + r[i]*r[i];
+        // Short callbacks often match a few cycles of a different beat.
+        // Discard a weak proposal early so it does not stall the sweep.
+        ++m->count;
+        if (!m->windows && m->count == 128 && !(m->xy > .2f*sqrtf(m->xx*m->yy))) goto reject;
+        if (m->count < Window) continue;
+        float norm = sqrtf(m->xx*m->yy);
+        if (!(norm > 1e-4f && m->xy >= .35f*norm)) goto reject;
+        m->sum += m->xy/norm;
+        m->gap += (m->xy-fmaxf(m->early,m->late))/norm;
+        m->xx = m->yy = m->xy = m->early = m->late = 0;
+        m->count = 0;
+        if (++m->windows < Required) continue;
+        if (!(m->sum >= Required*.60f && m->gap >= Required*.20f &&
+              m->dprod > .46f*sqrtf(m->du*m->dv) && m->sourcePower > 1e-4f)) goto reject;
+        float level = sqrtf(m->playerPower/m->sourcePower);
+        if (!(level > .05f && level < 4.f)) goto reject;
+        s->gain = fminf(1, level);
+        return at;
+    }
+    m->next = at+n;
+    return -1;
+
+reject:
+    *m = (EACTransientMatch){.sweep=m->sweep};
+    return -1;
+}
+
 bool EACReplace(EACSync *s, float *left, float *right, unsigned n) {
     if (!s || !s->pcm || !left || !right || n < 64 || n > 8192 ||
         (s->rate != 44100 && s->rate != 48000) || s->length < n ||
@@ -216,7 +324,25 @@ bool EACReplace(EACSync *s, float *left, float *right, unsigned n) {
     }
     if (!isfinite(energy)) {
         s->hits = 0;
+        s->mix = (EACTransientMatch){0};
         return false;
+    }
+    // The catalog enables this second verifier only for tested ID pairs.
+    // It never moves the main search clock or writes audio before lock.
+    if (s->transients) {
+        int64_t where = verifyAttacks(s, s->cursor-n, left, right, n);
+        if (where >= 0) {
+            s->mix = (EACTransientMatch){0};
+            s->cursor = where+n;
+            s->hits = 4;
+            return copyLocked(s, where, left, right, n);
+        }
+        // On this mix four short buffers can fit inside a single bass
+        // cycle. Wait for the longer verification across callbacks.
+        if (n < 256) {
+            s->hits = 0;
+            return false;
+        }
     }
     if (!s->hits) {
         if (energy < 1e-5f) return false;
@@ -259,6 +385,7 @@ bool EACReplace(EACSync *s, float *left, float *right, unsigned n) {
         s->gain = s->hits ? s->gain + (gain - s->gain) / (s->hits + 1) : gain;
         s->hits = fast ? 4 : s->hits + 1;
         if (s->hits < 4) return false;
+        if (s->transients) s->mix = (EACTransientMatch){0};
         s->cursor = s->candidate;
         s->sweep = 0;
         return copyLocked(s, at, left, right, n);
