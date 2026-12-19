@@ -18,7 +18,7 @@ AntiCensor находит трек в [каталоге сообщества](ht
 
 Для iPhone с [iOS 16.1 или новее](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/releases/tag/7.5.1). Бета рассчитана на Spotify 9.2.2. Джейлбрейк не требуется.
 
-Обновления и объявления о сборках — в [Telegram-канале EeveeAntiCensor](https://t.me/EeveeAntiCensor).
+Обновления и сборки IPA — в [Telegram-канале EeveeAntiCensor](https://t.me/EeveeAntiCensor).
 
 | Способ установки | Какой файл нужен |
 | --- | --- |
