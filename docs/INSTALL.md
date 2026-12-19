@@ -4,11 +4,13 @@
 
 Минимальная версия по [требованиям Eevee 7.5.1](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/releases/tag/7.5.1) — iOS 16.1. Конкретная IPA и приложение для подписи могут требовать более новую iOS. Для беты выбрана Spotify 9.2.2.
 
+**Текущий .deb предназначен только для подписи сертификатом через Feather (Patched).** В SideStore устанавливается готовая обычная IPA. Установка этого пакета через Sileo или Zebra не поддерживается.
+
 Пакет включает Eevee и AntiCensor. Для [готовой IPA с обоими модулями](../README.md#установка) этот шаг не нужен.
 
 ## 1. Получение пакета
 
-- **[Releases](https://github.com/Roylax1337/EeveeAntiCensor/releases)** → нужная версия → **Assets** → файл `.deb`, если релиз опубликован.
+- **[Releases](https://github.com/Roylax1337/EeveeAntiCensor/releases/tag/v1.0.0-beta.2)** → **Assets** → файл `.deb`.
 - **[Actions](https://github.com/Roylax1337/EeveeAntiCensor/actions/workflows/feather.yml)** → успешная сборка с зелёной отметкой → **Artifacts** → архив `EeveeAntiCensor-1.0.0-beta.2`. После входа в GitHub архив доступен три дня. В приложении «Файлы» ZIP распаковывается нажатием.
 - **[Сборка на Mac](BUILD.md#на-mac)** из исходников.
 

@@ -4,6 +4,14 @@
 
 Готовый пакет `EeveeAntiCensor-1.0.0-beta.2.deb` включает Eevee и зависимости. Промежуточный `EeveeAntiCensor-native.deb` для установки не подходит.
 
+## Варианты IPA
+
+Пакет из этого репозитория рассчитан на вариант **Patched** под сертификат. В [сценарии Eevee 7.5.1](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/blob/85d61ac2efffbdc5e0c5298e692fca74ef797f63/.github/workflows/build-and-release-yourself.yml#L139-L145) к копии обычной IPA подключается `zxPluginsInject.dylib`.
+
+Для обычной IPA под SideStore пропускается подключение `zxPluginsInject.dylib` при создании IPA. Обе зависимости `Orion.framework` и `EeveeSwiftProtobuf.framework` остаются. Простое удаление библиотеки из уже собранной Patched IPA может привести к вылету при запуске.
+
+Установка релизного `.deb` на устройстве с джейлбрейком через менеджер пакетов не поддерживается. В нём нет фильтров загрузки твика и декларации зависимостей для такого способа установки.
+
 ## GitHub Actions
 
 1. [Actions → EeveeAntiCensor](https://github.com/Roylax1337/EeveeAntiCensor/actions/workflows/feather.yml) → **Run workflow → main → Run workflow**. Задание выполняется только при запуске владельцем основного публичного репозитория.

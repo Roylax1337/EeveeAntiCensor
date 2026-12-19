@@ -6,7 +6,7 @@
 
 `1.0.0-beta.2` · iOS 16.1+ · Spotify 9.2.2 · Eevee 7.5.1
 
-[Установка](#установка) · [Скриншоты](#скриншоты) · [Видео](#видео) · [Сборка](docs/BUILD.md) · [Ошибки](https://github.com/Roylax1337/EeveeAntiCensor/issues/new?template=beta.md)
+[Скачать .deb](https://github.com/Roylax1337/EeveeAntiCensor/releases/tag/v1.0.0-beta.2) · [Установка](#установка) · [Скриншоты](#скриншоты) · [Видео](#видео) · [Сборка](docs/BUILD.md) · [Ошибки](https://github.com/Roylax1337/EeveeAntiCensor/issues/new?template=beta.md)
 
 </div>
 
@@ -19,6 +19,14 @@ AntiCensor находит трек в [каталоге сообщества](ht
 Для iPhone с [iOS 16.1 или новее](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/releases/tag/7.5.1). Бета рассчитана на Spotify 9.2.2. Джейлбрейк не требуется.
 
 Обновления и объявления о сборках — в [Telegram-канале EeveeAntiCensor](https://t.me/EeveeAntiCensor).
+
+| Способ установки | Какой файл нужен |
+| --- | --- |
+| Подпись сертификатом через Feather | Готовая IPA **Patched** или чистая IPA с [пакетом .deb](docs/INSTALL.md) |
+| SideStore | Готовая **обычная IPA** без пометки Patched |
+| Джейлбрейк | Установка этого пакета через Sileo или Zebra не поддерживается |
+
+**Пакет .deb из релиза предназначен только для встраивания в IPA под сертификат.** Eevee уже входит в комплект. В GitHub Releases публикуется пакет твика без приложения Spotify.
 
 ### Готовая IPA с EeveeAntiCensor
 
@@ -60,13 +68,9 @@ AntiCensor находит трек в [каталоге сообщества](ht
 | :---: | :---: | :---: | :---: |
 | [![Статус подмены в плеере](docs/screenshots/player.png)](docs/screenshots/player.png) | [![Выбор источника звука](docs/screenshots/mode.png)](docs/screenshots/mode.png) | [![Метки рядом с исполнителями в любимых треках](docs/screenshots/liked.png)](docs/screenshots/liked.png) | [![Страница AntiCensor в Eevee](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
 
-[Как подготовить снимки и видео](docs/screenshots/README.md)
-
 ## Видео
 
-<!-- Начало видео -->
 https://github.com/user-attachments/assets/e9d61630-6452-4ab7-8a89-24e7c1366bb0
-<!-- Конец видео -->
 
 ## Ограничения беты
 
