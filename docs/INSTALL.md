@@ -10,7 +10,7 @@
 
 ## 1. Получение пакета
 
-- **[Releases](https://github.com/Roylax1337/EeveeAntiCensor/releases/tag/v1.0.0-beta.2)** → **Assets** → файл `.deb`.
+- **[Releases](https://github.com/Roylax1337/EeveeAntiCensor/releases/latest)** → **Assets** → файл `.deb`.
 - **[Actions](https://github.com/Roylax1337/EeveeAntiCensor/actions/workflows/feather.yml)** → успешная сборка с зелёной отметкой → **Artifacts** → архив `EeveeAntiCensor-1.0.0-beta.10`. После входа в GitHub архив доступен три дня. В приложении «Файлы» ZIP распаковывается нажатием.
 - **[Сборка на Mac](BUILD.md#на-mac)** из исходников.
 
