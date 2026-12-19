@@ -46,10 +46,21 @@ int main(int argc, char **argv) {
         if (index.count != rows.count) return 1;
         printf("Catalog: %lu records, %lu direct IDs\n", (unsigned long)index.count, (unsigned long)index.pairCount);
         EACCatalog *before = [[EACCatalog alloc] initWithRows:primary matches:matches];
-        unsigned count = 0, timed = 0, misses = 0, wrong = 0, tests = 0;
+        unsigned count = 0, timed = 0, misses = 0, wrong = 0, tests = 0, slava = 0, bilingual = 0;
         for (NSDictionary *row in rows) @autoreleasepool {
             NSString *title = [row objectForKey:@"t"];
             NSArray *artists = [row objectForKey:@"a"];
+            if ([artists containsObject:@"слава кпсс"]) {
+                slava++;
+                NSURL *latin = [index lookup:@"0000000000000000000000" title:title artists:@[@"Slava KPSS"]];
+                NSURL *rowURL = [index matchRow:nil lines:@[title, @"Slava KPSS"]];
+                NSURL *russian = [index lookup:@"0000000000000000000000" title:title artists:@[@"Слава КПСС"]];
+                if (russian ? (![russian isEqual:latin] || ![russian isEqual:rowURL]) : (latin || rowURL)) {
+                    fprintf(stderr, "Different result for Slava KPSS on %s\n", title.UTF8String);
+                    return 1;
+                }
+                if ([latin.lastPathComponent isEqual:[row objectForKey:@"id"]]) bilingual++;
+            }
             NSURL *ref = [index lookup:@"0000000000000000000000" title:title artists:artists];
             NSURL *original = [before lookup:@"0000000000000000000000" title:title artists:artists];
             if (original && ![original isEqual:ref]) {
@@ -89,6 +100,7 @@ int main(int argc, char **argv) {
         printf("%u/%lu tracks eligible, %u row cases, %u missed, %u mismatched\n",
                count, (unsigned long)rows.count, tests, misses, wrong);
         printf("%u additional matches with catalog duration supplied\n", timed);
+        if (slava) printf("Slava KPSS with English credits: %u/%u unambiguous matches\n", bilingual, slava);
         return !count || wrong || misses;
     }
 }

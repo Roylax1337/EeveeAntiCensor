@@ -5,7 +5,8 @@
 // reads or updates the separate list of Spotify display names.
 @interface EACCatalog : NSObject {
     NSDictionary *_byID, *_byTitle, *_extraTitles, *_durations, *_byArtist, *_rejectedTitles, *_displayNames;
-    NSSet *_rejectedIDs;
+    NSDictionary *_spellingTitles;
+    NSSet *_rejectedIDs, *_rejectedSpellings;
     NSMutableDictionary *_rowTitles, *_learned, *_observedIDs;
     NSUInteger _count;
 }

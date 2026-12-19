@@ -198,6 +198,76 @@ static void checkDuplicates(void) {
     }
 }
 
+static void checkAlternateSpellings(void) {
+    NSString *sid = @"2zwC5ILW4sf0YX9oeb4xD1";
+    NSArray *rows = @[row(@"117219738", @"каифоград", @"слава кпсс"),
+                      row(@"2", @"Песня номер 1", @"Слава КПСС"),
+                      row(@"3", @"Звездопад", @"Скриптонит"),
+                      row(@"4", @"Салют", @"Кишлак")];
+    EACCatalog *c = [[EACCatalog alloc] initWithRows:rows matches:nil];
+    NSURL *track = [c lookup:sid title:nil artists:nil];
+    assert([track.lastPathComponent isEqual:@"117219738"]);
+    assert([[c matchRow:sid lines:@[]] isEqual:track]);
+    assert([[[c displayNameForID:sid] objectForKey:@"artist"] isEqual:@"Slava KPSS"]);
+    for (NSString *artist in @[@"Слава КПСС", @"Slava KPSS", @"SlavaKPSS", @"Слава К.П.С.С.",
+                               @"Слава КПCС", @"Слава KПСС", @"Slavа KPSS"]) {
+        assert([[c lookup:unknown title:@"Кайфоград" artists:@[artist]] isEqual:track]);
+        assert(([[c matchRow:nil lines:@[@"Кайфоград", artist]] isEqual:track]));
+    }
+    assert([[c matchRow:nil lines:@[@"Кайфoград • Slava KPSS"]] isEqual:track]);
+    assert([[c matchRow:nil lines:@[@"Кайфо-град • Slava KPSS"]] isEqual:track]);
+    assert([c matchRow:nil lines:@[@"Песня номер 1 • Slava KPSS"]]);
+    assert([c matchRow:nil lines:@[@"Звездопад • Skriptonit"]]);
+    assert([c matchRow:nil lines:@[@"Салют • Kishlak"]]);
+    assert(![c matchRow:nil lines:@[@"Кайфоград • Другой"]]);
+    assert(![c lookup:unknown title:@"Кайфоград (Remix)" artists:@[@"Slava KPSS"]]);
+    assert(![c lookup:unknown title:@"Кайфоград - Live" artists:@[@"Slava KPSS"]]);
+    assert(![c lookup:unknown title:@"Кайфоград" artists:@[]]);
+    assert(![c lookup:unknown title:@"Кайфогард" artists:@[@"Слава КПСС"] durationMS:153600]);
+    assert(![c lookup:unknown title:@"Песня номер 2" artists:@[@"Slava KPSS"]]);
+    assert(!c.savedRowNames.count);
+
+    // Multiple recordings with the same spelling key cannot be selected by transliteration.
+    NSArray *ambiguous = [rows arrayByAddingObject:row(@"5", @"Кайфо град", @"Слава КПСС")];
+    c = [[EACCatalog alloc] initWithRows:ambiguous matches:nil];
+    assert(![c lookup:unknown title:@"Кайфоград" artists:@[@"Slava KPSS"]]);
+    assert([[c lookup:unknown title:@"Кайфоград" artists:@[@"Слава КПСС"]] isEqual:track]);
+    NSArray *rejected = @[@{@"spotify_id":sid, @"spotify_title":@"Кайфоград", @"artists":@[@"Слава КПСС"],
+                            @"yandex_id":@"117219738", @"status":@"Не совпадает"}];
+    c = [[EACCatalog alloc] initWithRows:rows matches:rejected];
+    assert(![c lookup:sid title:@"Кайфоград" artists:@[@"Slava KPSS"]]);
+    assert(![c matchRow:nil lines:@[@"Кайфо-град • Slava KPSS"]]);
+    assert(![c matchRow:sid lines:@[]]);
+    c = [[EACCatalog alloc] initWithRows:@[row(@"117219738", @"Unrelated", @"Other")] matches:nil];
+    assert(![c lookup:sid title:nil artists:nil]);
+}
+
+static void checkTypos(void) {
+    NSArray *rows = @[row(@"1", @"Кайфоград", @"Исполнитель"), row(@"2", @"Волна", @"Артист"),
+                      row(@"3", @"Планета 1", @"Артист")];
+    NSDictionary *time = @{@"1":@153600, @"2":@153600, @"3":@153600};
+    EACCatalog *c = [[EACCatalog alloc] initWithRows:rows matches:nil durations:time];
+    NSArray *artist = @[@"Исполнитель"];
+    for (NSString *title in @[@"Кайфогард", @"Кайфограт", @"Кайфград", @"Кайфограад"]) {
+        assert([[[c lookup:unknown title:title artists:artist durationMS:153800] lastPathComponent] isEqual:@"1"]);
+        assert(![c lookup:unknown title:title artists:artist durationMS:156000]);
+        assert(![c lookup:unknown title:title artists:artist]);
+        assert(![c lookup:unknown title:title artists:@[@"Другой"] durationMS:153600]);
+        assert(![c lookup:unknown title:title artists:@[@"Исполнитль"] durationMS:153600]);
+    }
+    assert([c lookup:unknown title:@"Кайфоград" artists:@[@"Исполнитль"] durationMS:153500]);
+    assert(![c lookup:unknown title:@"Планета 2" artists:@[@"Артист"] durationMS:153600]);
+    assert(![c lookup:unknown title:@"Волны" artists:@[@"Артист"] durationMS:153600]);
+    assert(![c lookup:unknown title:@"Кайфграт" artists:artist durationMS:153600]);
+    assert(![c lookup:unknown title:@"Кайфоград (Live)" artists:artist durationMS:153600]);
+    assert([c observeTrack:unknown title:@"Кайфогард" artists:artist durationMS:153600]);
+    assert([[[c matchRow:unknown lines:@[]] lastPathComponent] isEqual:@"1"]);
+    assert(![c lookup:unknown title:nil artists:nil]);
+    c = [[EACCatalog alloc] initWithRows:[rows arrayByAddingObject:row(@"4", @"Кайфограх", @"Исполнитель")]
+                                matches:nil durations:time];
+    assert(![c lookup:unknown title:@"Кайфограт" artists:artist durationMS:153600]);
+}
+
 static void checkFeed(void) {
     NSString *markdown = @"| [Нежная](https://music.yandex.ru/track/12) | [Исполнитель](https://music.yandex.ru/artist/123) |";
     NSString *html = @"<tr><td><a href=\"https://music.yandex.ru/track/12\">Нежная</a></td>"
@@ -228,6 +298,8 @@ int main(void) {
         checkAlbumTracks();
         checkCompactRows();
         checkDuplicates();
+        checkAlternateSpellings();
+        checkTypos();
         puts("Catalog lookup, ambiguity, source formats and URL checks passed");
     }
 }
