@@ -6,7 +6,9 @@
 @interface EACCatalog : NSObject {
     NSDictionary *_byID, *_byTitle, *_extraTitles, *_durations, *_byArtist, *_rejectedTitles, *_displayNames;
     NSDictionary *_spellingTitles;
-    NSSet *_rejectedIDs, *_rejectedSpellings;
+    NSSet *_rejectedIDs, *_rejectedSpellings, *_sourceIDs;
+    NSMutableSet *_albumIDs;
+    NSMutableDictionary *_albumNames;
     NSMutableDictionary *_rowTitles, *_learned, *_observedIDs;
     NSUInteger _count;
 }
@@ -23,9 +25,18 @@
 - (BOOL)observeTrack:(NSString *)spotifyID title:(NSString *)title artists:(NSArray *)artists durationMS:(double)duration;
 - (void)restoreRowNames:(NSDictionary *)saved;
 - (NSDictionary *)savedRowNames;
+// Album evidence is independent of track resolution. Seed before publication,
+// then read and extend on the main thread only for confirmed track matches.
+- (void)importAlbums:(NSArray *)albums;
+- (BOOL)rememberAlbum:(NSString *)albumID title:(NSString *)title artist:(NSString *)artist;
+- (BOOL)hasAlbum:(NSString *)albumID title:(NSString *)title artist:(NSString *)artist;
 - (NSURL *)matchRow:(NSString *)spotifyID lines:(NSArray *)lines;
 @end
 BOOL EACExplicitPrefix(NSString *value);
+NSString *EACAlbumID(NSString *value);
+NSString *EACAlbumSubtitle(NSString *value);
+BOOL EACPlayCount(NSString *value);
+NSArray *EACCommunityAlbums(NSString *readme, NSDictionary *manifest, BOOL html);
 NSString *EACRowID(NSString *value);
 
 // Accept titles and artists from either community README or its manifest.

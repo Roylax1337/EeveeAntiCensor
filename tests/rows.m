@@ -21,6 +21,7 @@ int main(int argc, char **argv) {
         if (![primary isKindOfClass:NSArray.class] || ![matches isKindOfClass:NSArray.class] ||
             !primary.count || !matches.count) return 2;
         NSMutableArray *rows = [primary mutableCopy];
+        NSMutableArray *releases = [NSMutableArray array];
         NSMutableDictionary *durations = [NSMutableDictionary dictionary];
         if (argc == 4) {
             NSString *dir = [NSString stringWithUTF8String:argv[3]];
@@ -30,6 +31,7 @@ int main(int argc, char **argv) {
                 NSString *readme = [NSString stringWithContentsOfFile:[base stringByAppendingString:@"-README.md"]
                                                              encoding:NSUTF8StringEncoding error:NULL];
                 id manifest = readJSON([base stringByAppendingString:@"-list_v2.json"]);
+                [releases addObjectsFromArray:EACCommunityAlbums(readme, manifest, [owner isEqual:@"Hazzz895"])];
                 NSArray *feed = EACCommunityRows(readme, manifest, [owner isEqual:@"Hazzz895"], durations);
                 if (!readme || !feed.count) return 2;
                 NSUInteger start = rows.count;
@@ -43,6 +45,11 @@ int main(int argc, char **argv) {
             }
         }
         EACCatalog *index = [[EACCatalog alloc] initWithRows:rows matches:matches durations:durations];
+        [index importAlbums:releases];
+        NSUInteger marked = 0;
+        for (NSDictionary *release in releases)
+            if ([index hasAlbum:nil title:[release objectForKey:@"title"] artist:[release objectForKey:@"artist"]]) marked++;
+        printf("Album rows with catalog members: %lu/%lu\n", (unsigned long)marked, (unsigned long)releases.count);
         if (index.count != rows.count) return 1;
         printf("Catalog: %lu records, %lu direct IDs\n", (unsigned long)index.count, (unsigned long)index.pairCount);
         EACCatalog *before = [[EACCatalog alloc] initWithRows:primary matches:matches];

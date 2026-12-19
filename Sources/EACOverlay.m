@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <MediaPlayer/MediaPlayer.h>
 #import <objc/runtime.h>
 #import "EACNative.h"
 #import "EACCatalog.h"
@@ -28,10 +29,19 @@ void EACDisplayCatalog(EACCatalog *index) {
 
 void EACDisplayMatch(EACCatalog *index, NSString *sid, NSDictionary *info) {
     if (index != indexForUI || sid.length != 22) return;
+    NSString *album = info[@"album"], *credit = info[@"albumArtist"];
+    if (!album.length) {
+        NSDictionary *now = MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo;
+        if ([sid isEqual:EACRowID(now[MPNowPlayingInfoPropertyExternalContentIdentifier])]) {
+            album = now[MPMediaItemPropertyAlbumTitle];
+            credit = now[MPMediaItemPropertyAlbumArtist] ?: credit ?: now[MPMediaItemPropertyArtist];
+        }
+    }
+    BOOL learned = [index rememberAlbum:info[@"albumID"] title:album artist:credit];
     if ([index rememberRow:sid title:info[@"title"] artists:info[@"artists"]]) {
         EACSaveRowNames(index.savedRowNames);
         refreshRows();
-    } else if ([index observeTrack:sid title:info[@"title"] artists:info[@"artists"] durationMS:[info[@"durationMS"] doubleValue]]) {
+    } else if ([index observeTrack:sid title:info[@"title"] artists:info[@"artists"] durationMS:[info[@"durationMS"] doubleValue]] || learned) {
         refreshRows();
     }
 }
@@ -66,6 +76,139 @@ static EACBadge *catalogBadge(void) {
     marker.textColor = UIColor.blackColor;
     return marker;
 }
+
+// Labels with inline artwork must continue to expose their original text
+// to the matcher. Keep a snapshot only while our exact value is installed.
+static char originalLineKey;
+static UIImage *inlineBadge(void) {
+    static UIImage *image;
+    if (!image) {
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(14, 14)];
+        image = [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *context) {
+            [accent() setFill];
+            [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 14, 14) cornerRadius:3] fill];
+            NSDictionary *attributes = @{NSFontAttributeName:[UIFont systemFontOfSize:11 weight:UIFontWeightHeavy],
+                                          NSForegroundColorAttributeName:UIColor.blackColor};
+            CGSize size = [@"E" sizeWithAttributes:attributes];
+            [@"E" drawAtPoint:CGPointMake((14-size.width)/2, (14-size.height)/2) withAttributes:attributes];
+        }];
+        image.accessibilityLabel = @"Есть версия без цензуры";
+    }
+    return image;
+}
+
+@interface EACGlyphStyle : NSObject
+@property(nonatomic, weak) UIView *view;
+@property(nonatomic, strong) UIImage *image;
+@property(nonatomic, strong) UIImage *appliedImage;
+@property(nonatomic, copy) NSAttributedString *original;
+@property(nonatomic, copy) NSAttributedString *applied;
+@property(nonatomic, strong) UIColor *background;
+@property(nonatomic) BOOL standalone;
+- (void)restore;
+- (BOOL)style:(UIView *)view inline:(BOOL)inside;
+@end
+
+// Spotify uses both UILabel and read-only UITextView in Encore rows.
+static NSAttributedString *lineOfView(UIView *view) {
+    if ([view isKindOfClass:UILabel.class]) return ((UILabel *)view).attributedText;
+    if ([view isKindOfClass:UITextView.class] && !((UITextView *)view).editable)
+        return ((UITextView *)view).attributedText;
+    return nil;
+}
+
+static void setLine(UIView *view, NSAttributedString *line) {
+    if ([view isKindOfClass:UILabel.class]) ((UILabel *)view).attributedText = line;
+    else if ([view isKindOfClass:UITextView.class] && !((UITextView *)view).editable)
+        ((UITextView *)view).attributedText = line;
+}
+
+@implementation EACGlyphStyle
+- (BOOL)installed {
+    UIView *view = self.view;
+    if (self.appliedImage) return ((UIImageView *)view).image == self.appliedImage;
+    NSAttributedString *current = lineOfView(view);
+    if (!current.length || !self.applied) return NO;
+    if ([current isEqual:self.applied]) return YES;
+    // Some UILabel subclasses normalize font/color attributes on assignment.
+    // Our own attachment is still unique to this installation.
+    return !self.standalone && [current.string isEqual:self.applied.string] &&
+        [current attribute:NSAttachmentAttributeName atIndex:0 effectiveRange:NULL] ==
+        [self.applied attribute:NSAttachmentAttributeName atIndex:0 effectiveRange:NULL];
+}
+
+- (void)restore {
+    UIView *view = self.view;
+    if (!view && !self.applied && !self.appliedImage) return;
+    if (objc_getAssociatedObject(view, &originalLineKey) == self)
+        objc_setAssociatedObject(view, &originalLineKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if ([self installed]) {
+        if (self.appliedImage) ((UIImageView *)view).image = self.image;
+        else setLine(view, self.original);
+    }
+    if (self.standalone && self.applied && [view.backgroundColor isEqual:accent()]) view.backgroundColor = self.background;
+    self.view = nil;
+    self.image = self.appliedImage = nil;
+    self.original = self.applied = nil;
+    self.background = nil;
+    self.standalone = NO;
+}
+
+- (BOOL)style:(UIView *)view inline:(BOOL)inside {
+    if (view == self.view && view && inside == !self.standalone && [self installed]) {
+        if (self.standalone && self.applied && ![view.backgroundColor isEqual:accent()]) view.backgroundColor = accent();
+        return YES;
+    }
+    [self restore];
+    if (!inside && [view isKindOfClass:UIImageView.class]) {
+        UIImageView *icon = (UIImageView *)view;
+        if (!icon.image || icon.animationImages.count) return NO;
+        self.view = icon;
+        self.image = icon.image;
+        CGImageRef bitmap = icon.image.CGImage;
+        CGImageAlphaInfo alpha = bitmap ? CGImageGetAlphaInfo(bitmap) : kCGImageAlphaOnly;
+        BOOL opaque = alpha == kCGImageAlphaNone || alpha == kCGImageAlphaNoneSkipFirst || alpha == kCGImageAlphaNoneSkipLast;
+        self.appliedImage = opaque ? inlineBadge() :
+            [icon.image imageWithTintColor:accent() renderingMode:UIImageRenderingModeAlwaysOriginal];
+        self.standalone = YES;
+        icon.image = self.appliedImage;
+        return YES;
+    }
+    NSAttributedString *source = lineOfView(view);
+    if (!source.length || source.length > 512 || (!inside && ![source.string isEqual:@"E"])) return NO;
+    NSMutableAttributedString *line = [source mutableCopy];
+    if (!inside) {
+        self.background = view.backgroundColor;
+        view.backgroundColor = accent();
+        [line addAttribute:NSForegroundColorAttributeName value:UIColor.blackColor range:NSMakeRange(0, 1)];
+    } else {
+        // Keep Spotify's font, truncation, paragraph style and other icons.
+        // Never eat a download/pin attachment just because it comes first.
+        NSRange prefix = NSMakeRange(0, EACExplicitPrefix(source.string) ? 2 : 0);
+        NSTextAttachment *existing = [source attribute:NSAttachmentAttributeName atIndex:0 effectiveRange:NULL];
+        if ([existing isKindOfClass:NSTextAttachment.class]) {
+            NSString *name = existing.image.accessibilityLabel.lowercaseString;
+            if ([name isEqual:@"e"] || [name containsString:@"explicit"]) prefix.length = 1;
+        }
+        NSTextAttachment *icon = [NSTextAttachment new];
+        icon.image = inlineBadge();
+        UIFont *font = [view isKindOfClass:UILabel.class] ? ((UILabel *)view).font : ((UITextView *)view).font;
+        icon.bounds = CGRectMake(0, round(font.capHeight/2-7), 14, 14);
+        NSMutableAttributedString *part = [[NSAttributedString attributedStringWithAttachment:icon] mutableCopy];
+        [part addAttribute:NSKernAttributeName value:@3 range:NSMakeRange(0, 1)];
+        id paragraph = [source attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL];
+        if (paragraph) [part addAttribute:NSParagraphStyleAttributeName value:paragraph range:NSMakeRange(0, 1)];
+        [line replaceCharactersInRange:prefix withAttributedString:part];
+    }
+    self.view = view;
+    self.standalone = !inside;
+    self.original = source;
+    self.applied = line;
+    if (inside) objc_setAssociatedObject(view, &originalLineKey, self, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    setLine(view, self.applied);
+    return YES;
+}
+@end
 
 static BOOL shown(UIView *v) {
     return !v.hidden && v.alpha > .02 && ![v isKindOfClass:EACBadge.class];
@@ -112,6 +255,9 @@ static BOOL trackLabel(UIView *v) {
 }
 
 static NSString *labelText(UIView *v) {
+    if (!v) return nil;
+    EACGlyphStyle *style = objc_getAssociatedObject(v, &originalLineKey);
+    if (style && [style installed]) return stringValue(style.original);
     if ([v isKindOfClass:UILabel.class]) {
         UILabel *label = (UILabel *)v;
         return stringValue(label.text) ?: stringValue(label.attributedText) ?: stringValue(label.accessibilityLabel);
@@ -179,34 +325,95 @@ static NSString *modelArtist(id model) {
         ?: stringValue(artist) ?: stringValue(property(artist, @"name")) ?: stringValue(property(model, @"subtitle"));
 }
 
-// A URI in an accessibility identifier does not mean that the catalog has
-// an ID mapping. Still read the model when an album omits the artist line.
-static NSString *rowID(UIView *cell, UIView *content, NSString *sid, NSMutableArray *lines) {
-    if (sid && lines.count >= 2) return sid;
-    id model = property(cell, @"viewModel") ?: property(content, @"viewModel");
-    id track = property(cell, @"track") ?: property(content, @"track") ?: property(model, @"track");
-    NSString *modelKey = modelID(track) ?: modelID(model) ?: modelID(cell) ?: modelID(content);
-    if (sid && modelKey && ![modelKey isEqual:sid]) return sid;
-    sid = sid ?: modelKey;
-    id item = nil;
-    if (!sid || lines.count < 2) {
-        item = itemForCell(cell);
-        id itemTrack = property(item, @"track") ?: item;
-        NSString *itemKey = modelID(itemTrack) ?: modelID(item);
-        if (!sid || !itemKey || [itemKey isEqual:sid]) {
-            sid = sid ?: itemKey;
-            if (!track) track = itemTrack;
-        } else item = nil;
+// Spotify's artist header and album template are shared by multiple pages.
+// Scope title lookup to the page owning the row, never to the whole window.
+static char pageTitleKey;
+static NSString *pageTitle(UIView *page) {
+    NSHashTable *cache = objc_getAssociatedObject(page, &pageTitleKey);
+    UIView *label = cache.anyObject;
+    if ([label isDescendantOfView:page] && labelText(label)) return labelText(label);
+    NSMutableArray<UIView *> *nodes = [NSMutableArray arrayWithObject:page];
+    for (NSUInteger i = 0; i < nodes.count && i < 250; i++) {
+        UIView *v = nodes[i];
+        if ([v isKindOfClass:UITableViewCell.class] || [v isKindOfClass:UICollectionViewCell.class]) continue;
+        if ([v.accessibilityIdentifier isEqual:@"Encore.AdaptiveTitle"] ||
+            [v.accessibilityIdentifier isEqual:@"Components.Header.UI.Title"]) {
+            NSMutableArray<UIView *> *titles = [NSMutableArray arrayWithObject:v];
+            for (NSUInteger j = 0; j < titles.count && j < 20; ++j) {
+                UIView *candidate = titles[j];
+                if ([candidate isKindOfClass:UILabel.class] && labelText(candidate)) {
+                    cache = [NSHashTable weakObjectsHashTable];
+                    [cache addObject:candidate];
+                    objc_setAssociatedObject(page, &pageTitleKey, cache, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    return labelText(candidate);
+                }
+                [titles addObjectsFromArray:candidate.subviews];
+            }
+            if (stringValue(v.accessibilityLabel)) return stringValue(v.accessibilityLabel);
+        }
+        [nodes addObjectsFromArray:v.subviews];
     }
-    if (lines.count < 2) {
-        NSString *title = stringValue(property(track, @"trackTitle")) ?: stringValue(property(track, @"title"))
-            ?: stringValue(property(track, @"name")) ?: stringValue(property(model, @"title"));
-        NSString *artist = modelArtist(track) ?: modelArtist(model) ?: modelArtist(item);
-        if (title && artist) [lines setArray:@[title, artist]];
-        else if (lines.count && artist) [lines addObject:artist];
-        else if (title && !lines.count) [lines addObject:title];
+    for (UIResponder *r = page; r; r = r.nextResponder) {
+        if (![r isKindOfClass:UIViewController.class]) continue;
+        UIViewController *controller = (UIViewController *)r;
+        NSString *title = stringValue(controller.navigationItem.title) ?: stringValue(controller.title);
+        if (title) return title;
+        if ([r isKindOfClass:UINavigationController.class]) break;
     }
-    return sid;
+    return nil;
+}
+
+static UIView *owningPage(UIView *cell, NSString *identifier) {
+    for (UIView *p = cell.superview; p; p = p.superview)
+        if ([p.accessibilityIdentifier isEqual:identifier]) return p;
+    return nil;
+}
+
+static NSString *albumIDForModel(id model) {
+    return EACAlbumID(stringValue(model) ?: stringValue(property(model, @"uri")) ?: stringValue(property(model, @"URI")));
+}
+
+static NSString *itemTitle(id item) {
+    return stringValue(property(item, @"trackTitle")) ?: stringValue(property(item, @"title"))
+        ?: stringValue(property(item, @"name"));
+}
+
+static BOOL albumContainsMatch(id tracks, NSString *artist) {
+    if (![tracks isKindOfClass:NSArray.class]) return NO;
+    NSUInteger scanned = 0;
+    for (id item in tracks) {
+        if (++scanned > 100) break;
+        id track = property(item, @"track") ?: item;
+        NSString *title = itemTitle(track), *credit = modelArtist(track) ?: artist;
+        NSArray *lines = title && credit.length ? @[title, credit] : @[];
+        if ([indexForUI matchRow:modelID(track) lines:lines]) return YES;
+    }
+    return NO;
+}
+
+// An album name only becomes eligible after matching a real member track.
+// A playlist title or a recommended record below the album is not evidence.
+static void rememberRelease(id track, UIView *cell, NSString *artist, BOOL albumRow) {
+    id album = property(track, @"album");
+    NSString *albumID = albumIDForModel(album) ?: EACAlbumID(stringValue(property(track, @"albumURI")));
+    NSString *title = itemTitle(album) ?: stringValue(property(track, @"albumTitle"))
+        ?: stringValue(property(track, @"albumName"));
+    NSString *credit = modelArtist(album) ?: artist;
+    if (!title && albumRow) {
+        UIView *page = owningPage(cell, @"CreativeWorkPlatform.CreativeWorkTemplateView");
+        if (page && !owningPage(cell, @"creator-page")) {
+            for (UIResponder *r = page; r; r = r.nextResponder) {
+                if (![r isKindOfClass:UIViewController.class]) continue;
+                NSString *pageID = EACAlbumID(stringValue(property(r, @"spt_pageURI")));
+                if (pageID && (!albumID || [pageID isEqual:albumID])) {
+                    albumID = pageID;
+                    title = pageTitle(page);
+                    break;
+                }
+            }
+        }
+    }
+    if ((title || albumID) && [indexForUI rememberAlbum:albumID title:title artist:credit]) refreshRows();
 }
 
 static BOOL skipRow(UIView *view) {
@@ -218,39 +425,18 @@ static BOOL skipRow(UIView *view) {
 
 // Cache by cell contents, not by the cell's address. Reused rows can switch
 // from a matching item to an unrelated one without changing the index path.
-@interface EACRowState : NSObject
+@interface EACRowState : EACGlyphStyle
 @property(nonatomic, weak) NSCache *cache;
 @property(nonatomic, copy) NSArray *signature;
 @property(nonatomic, strong) EACBadge *marker;
 @property(nonatomic) BOOL matched;
 @property(nonatomic) BOOL pending;
 @property(nonatomic) BOOL rechecked;
-@property(nonatomic, weak) UIView *insetLabel;
-@property(nonatomic) CGRect originalFrame;
-@property(nonatomic) CGRect insetFrame;
-- (void)reserveSpaceIn:(UIView *)label;
 - (void)clear;
 @end
 @implementation EACRowState
-- (void)reserveSpaceIn:(UIView *)label {
-    UIView *previous = self.insetLabel;
-    // Restore only our own change. Spotify may already have re-laid out
-    // the row, for example during rotation or a cell reconfiguration.
-    if (previous && CGRectEqualToRect(previous.frame, self.insetFrame)) {
-        if (previous == label) return;
-        previous.frame = self.originalFrame;
-    }
-    self.insetLabel = label;
-    if (!label) return;
-    self.originalFrame = label.frame;
-    CGRect smaller = label.frame;
-    smaller.origin.x += 17;
-    smaller.size.width -= 17;
-    self.insetFrame = smaller;
-    label.frame = smaller;
-}
 - (void)clear {
-    [self reserveSpaceIn:nil];
+    [self restore];
     [self.marker removeFromSuperview];
 }
 @end
@@ -277,6 +463,14 @@ static BOOL explicitGlyph(UIView *v) {
          [labelText(v) isEqual:@"E"]);
 }
 
+static UIView *glyphContent(UIView *view) {
+    if ([view isKindOfClass:UIImageView.class] || [view isKindOfClass:UILabel.class]) return view;
+    for (UIView *child in view.subviews) {
+        if (shown(child) && ([child isKindOfClass:UIImageView.class] || [labelText(child) isEqual:@"E"])) return child;
+    }
+    return view;
+}
+
 // Center on the stock glyph even if its origin is flush with the row edge.
 // A larger replacement must stay inside the row after integral rounding.
 static CGRect glyphFrame(CGRect target, CGRect bounds) {
@@ -301,7 +495,8 @@ static void decorate(UIView *cell) {
     }
     NSMutableArray *views = [NSMutableArray arrayWithObject:cell];
     NSMutableArray<UIView *> *labels = [NSMutableArray array];
-    NSString *sid = nil;
+    NSString *sid = nil, *albumID = nil;
+    UIView *glyph = nil;
     CGRect art = CGRectZero, explicit = CGRectZero;
     CGFloat width = cell.bounds.size.width;
     BOOL card = cell.bounds.size.height > 138 || cell.bounds.size.height > .8 * width;
@@ -317,6 +512,7 @@ static void decorate(UIView *cell) {
             [v isKindOfClass:UITableViewCell.class] || [v isKindOfClass:UICollectionViewCell.class])) continue;
         NSString *identifier = stringValue(v.accessibilityIdentifier);
         if (!sid && [identifier containsString:@"track"]) sid = EACRowID(identifier);
+        if (!albumID) albumID = EACAlbumID(identifier);
         if (v != cell && isTrackView(v) && rowSize(v.bounds.size)) {
             // A shelf containing multiple independent rows is not itself a track.
             if (content && ![v isDescendantOfView:content]) { [state clear]; return; }
@@ -327,6 +523,7 @@ static void decorate(UIView *cell) {
         if ([identifier hasPrefix:@"TrackRowElement."]) trackRow = YES;
         CGSize size = v.bounds.size;
         if (explicitGlyph(v)) {
+            glyph = glyphContent(v);
             explicit = [v convertRect:v.bounds toView:cell];
             continue;
         }
@@ -353,9 +550,8 @@ static void decorate(UIView *cell) {
     for (UIView *v in labels) {
         NSString *line = labelText(v);
         if (!line) continue;
-        CGRect frame = v == state.insetLabel && CGRectEqualToRect(v.frame, state.insetFrame) ?
-            [v.superview convertRect:state.originalFrame toView:cell] : [v convertRect:v.bounds toView:cell];
-        if ([line isEqual:@"E"] && frame.size.width <= 20) { explicit = frame; continue; }
+        CGRect frame = [v convertRect:v.bounds toView:cell];
+        if ([line isEqual:@"E"] && frame.size.width <= 20) { glyph = v; explicit = frame; continue; }
         if (CGRectGetMinX(frame) > width*.85 || !CGRectIntersectsRect(cell.bounds, frame)) continue;
         if (!CGRectIsEmpty(art) && CGRectGetMinY(frame) < CGRectGetMaxY(art)-3 &&
             frame.origin.x < CGRectGetMaxX(art)-3) continue;
@@ -374,67 +570,165 @@ static void decorate(UIView *cell) {
                  CGRectGetMinX(frame) < CGRectGetMinX(first)+72) {
             second = frame;
             subtitle = v;
-            if (EACExplicitPrefix(line))
+            if (!glyph && EACExplicitPrefix(line))
                 explicit = CGRectMake(CGRectGetMinX(frame), CGRectGetMidY(frame)-7, 14, 14);
+        }
+        if (subtitle && v != subtitle && [v isKindOfClass:UILabel.class] && [v isDescendantOfView:subtitle] &&
+            [line isEqual:labelText(subtitle)]) {
+            subtitle = v;
+            second = frame;
+            continue;
         }
         if (v == subtitle || ![lines containsObject:line]) [lines addObject:line];
     }
-    sid = rowID(cell, content, sid, lines);
-    // Keep the visual labels even when the accessible label is present.
-    // They often have different punctuation or the latter omits the artist.
+    NSString *detail = labelText(subtitle);
+    if (!detail && lines.count > 1 && !CGRectIsEmpty(first)) {
+        // The playing indicator may indent the first line but not the count.
+        for (UIView *v in labels) {
+            CGRect frame = [v convertRect:v.bounds toView:cell];
+            if (CGRectGetMidY(frame) <= CGRectGetMidY(first)+6 ||
+                fabs(CGRectGetMinX(frame)-CGRectGetMinX(first)) > 36) continue;
+            NSString *line = labelText(v);
+            if (!EACAlbumSubtitle(line) && !EACPlayCount(line)) continue;
+            subtitle = v;
+            detail = line;
+            second = frame;
+            break;
+        }
+    }
+    NSString *albumArtist = EACAlbumSubtitle(detail);
+    BOOL ranked = !CGRectIsEmpty(rank);
+    BOOL popular = NO;
+    UIView *creator = nil;
+    if (!albumArtist && !albumID && (ranked || trackRow || (!card && !CGRectIsEmpty(art)))) {
+        NSString *count = EACExplicitPrefix(detail) ? [detail substringFromIndex:2] : detail;
+        count = [count stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" \ufffc"]];
+        if (count.length && [NSCharacterSet.decimalDigitCharacterSet characterIsMember:[count characterAtIndex:0]] &&
+            EACPlayCount(count)) {
+            creator = owningPage(cell, @"creator-page");
+            popular = creator != nil;
+        }
+    }
     if (trackRow || sid || titleLabel || !CGRectIsEmpty(explicit)) {
         spoken = stringValue(content.accessibilityLabel) ?: stringValue(cell.accessibilityLabel);
         if (!sid) sid = EACRowID(spoken);
     }
-    if ((!sid && !lines.count && !spoken) || (card && !trackRow && !sid && CGRectIsEmpty(art))) {
+    id model = property(cell, @"viewModel") ?: property(content, @"viewModel");
+    id track = property(cell, @"track") ?: property(content, @"track") ?: property(model, @"track");
+    id item = (!sid || lines.count < 2 || popular || albumArtist) ? itemForCell(cell) : nil;
+    NSString *modelKey = modelID(track) ?: modelID(model) ?: modelID(cell) ?: modelID(content);
+    if (sid && modelKey && ![modelKey isEqual:sid]) { model = nil; track = nil; }
+    sid = sid ?: modelKey;
+    id itemTrack = property(item, @"track") ?: item;
+    NSString *itemKey = modelID(itemTrack) ?: modelID(item);
+    if (sid && itemKey && ![itemKey isEqual:sid]) item = nil;
+    else {
+        sid = sid ?: itemKey;
+        track = track ?: itemTrack;
+    }
+
+    id album = nil;
+    id tracks = nil;
+    if (!popular && (albumArtist || (!sid && !trackRow))) {
+        albumID = albumID ?: albumIDForModel(model) ?: albumIDForModel(item) ?: albumIDForModel(cell);
+        if (albumArtist || albumID || named(cell, "AlbumRow") || named(model, "AlbumRow")) {
+            album = property(model, @"album") ?: property(item, @"album") ?: property(cell, @"album") ?: model ?: item;
+            albumID = albumID ?: albumIDForModel(album) ?: EACAlbumID(spoken);
+        }
+    }
+    BOOL release = albumArtist != nil || (!sid && !popular && (albumID || album));
+    if (release) {
+        if (!albumArtist.length) {
+            NSString *splitArtist = lines.count > 2 ? lines.lastObject : nil;
+            albumArtist = modelArtist(album) ?: modelArtist(model) ?: splitArtist ?: detail;
+        }
+        tracks = property(album, @"tracks") ?: property(model, @"tracks") ?: property(cell, @"tracks");
+        if (![tracks isKindOfClass:NSArray.class]) tracks = nil;
+    } else if (popular || lines.count < 2) {
+        NSString *title = popular ? lines.firstObject : itemTitle(track) ?: itemTitle(model);
+        NSString *artist = modelArtist(track) ?: modelArtist(model) ?: modelArtist(item);
+        // In Popular the second line is a play count. Keep the actual label
+        // for positioning, but never use that count as an artist credit.
+        if (popular) {
+            if (!artist || [artist isEqual:detail] || EACPlayCount(artist)) artist = pageTitle(creator);
+            [lines removeAllObjects];
+        }
+        if (title && artist) [lines setArray:@[title, artist]];
+        else if (lines.count && artist) [lines addObject:artist];
+        else if (title && !lines.count) [lines addObject:title];
+    }
+    if (!release && !sid && !trackRow && detail.length &&
+        [detail rangeOfString:@"^(Playlist|Плейлист|Artist|Исполнитель|Podcast|Подкаст) *[·•∙⋅‧]"
+                      options:NSRegularExpressionSearch|NSCaseInsensitiveSearch].location != NSNotFound) {
+        [state clear];
+        return;
+    }
+    if (!release && ((!sid && !lines.count && !spoken) || (card && !trackRow && !sid && CGRectIsEmpty(art)))) {
         [state clear];
         return;
     }
     if (!state) state = stateForRow(cell);
-    NSArray *signature = @[sid ?: @"", [lines copy], spoken ?: @""];
+    NSString *releaseTitle = release ? (lines.firstObject ?: itemTitle(album)) : nil;
+    NSArray *signature = release ? @[@"album", albumID ?: @"", releaseTitle ?: @"", albumArtist ?: @"", @([tracks count])] :
+                                   @[@"track", sid ?: @"", [lines copy], spoken ?: @""];
     if (state.cache != rowMatches || ![state.signature isEqual:signature]) {
         state.signature = signature;
         state.cache = rowMatches;
         NSNumber *known = [rowMatches objectForKey:signature];
         if (!known) {
-            BOOL matched = [indexForUI matchRow:sid lines:lines] != nil;
-            if (!matched && spoken && ![lines containsObject:spoken] &&
+            BOOL matched = release ? [indexForUI hasAlbum:albumID title:releaseTitle artist:albumArtist] :
+                                     [indexForUI matchRow:sid lines:lines] != nil;
+            if (!release && !matched && spoken && ![lines containsObject:spoken] &&
                 (!lines.count || [spoken localizedCaseInsensitiveContainsString:lines.firstObject])) {
                 matched = [indexForUI matchRow:sid lines:@[spoken]] != nil;
             }
             known = @(matched);
             [rowMatches setObject:known forKey:signature];
-            if (sid && matched) [compactIDs setObject:known forKey:sid];
+            if (!release && sid && matched) [compactIDs setObject:known forKey:sid];
         }
         state.matched = known.boolValue;
+        if (release && !state.matched && albumContainsMatch(tracks, albumArtist)) {
+            state.matched = YES;
+            if ([indexForUI rememberAlbum:albumID title:releaseTitle artist:albumArtist]) refreshRows();
+        }
+        if (!release && state.matched) {
+            NSString *artist = popular ? (lines.count > 1 ? lines[1] : nil) :
+                modelArtist(track) ?: (lines.count > 1 ? lines[1] : nil);
+            rememberRelease(track ?: model, cell, artist, !card && !popular && (ranked || trackRow) && CGRectIsEmpty(art));
+        }
     }
-    // A compact row may expose only the URI. Do not let a cached negative
-    // survive a richer view of this track in search or the queue.
-    if (!state.matched && sid && lines.count < 2 && [compactIDs objectForKey:sid].boolValue)
+    if (!release && !state.matched && sid && lines.count < 2 && [compactIDs objectForKey:sid].boolValue)
         state.matched = YES;
     if (!state.matched) { [state clear]; return; }
+
+    // Prefer Spotify's actual glyph, then a text attachment in the subtitle.
+    // A custom-drawn row may only offer a pre-existing, verified free slot.
+    if (glyph && [state style:glyph inline:NO]) {
+        [state.marker removeFromSuperview];
+        return;
+    }
+    if (!glyph && second.size.width >= 32 && [state style:subtitle inline:YES]) {
+        [state.marker removeFromSuperview];
+        return;
+    }
     CGRect frame = CGRectZero;
-    UIView *inset = nil;
-    // Replace the native glyph in situ. For a plain subtitle reserve the
-    // same leading slot. Never put a second E on the artwork.
     if (!CGRectIsEmpty(explicit)) {
         frame = glyphFrame(explicit, cell.bounds);
-    } else if (subtitle && second.size.width >= 36 && CGAffineTransformIsIdentity(subtitle.transform)) {
-        inset = subtitle;
-        frame = CGRectMake(CGRectGetMinX(second), CGRectGetMidY(second)-7, 14, 14);
+    } else if (subtitle && CGRectGetMinX(second)-CGRectGetMinX(first) >= 17) {
+        frame = CGRectMake(CGRectGetMinX(second)-17, CGRectGetMidY(second)-7, 14, 14);
     } else if (!CGRectIsEmpty(first) && CGRectGetMinX(first) >= MAX(CGRectGetMaxX(rank), CGRectGetMaxX(art))+17) {
         frame = CGRectMake(CGRectGetMinX(first)-17, CGRectGetMidY(first)-7, 14, 14);
     } else if (!CGRectIsEmpty(first) && CGRectGetMaxX(first)+56 <= width) {
         frame = CGRectMake(CGRectGetMaxX(first)+4, CGRectGetMidY(first)-7, 14, 14);
-    } else if (first.size.width >= 48 && CGAffineTransformIsIdentity(titleLabel.transform)) {
-        inset = titleLabel;
-        frame = CGRectMake(CGRectGetMinX(first), CGRectGetMidY(first)-7, 14, 14);
+    } else if (first.size.width >= 48 && [state style:titleLabel inline:YES]) {
+        [state.marker removeFromSuperview];
+        return;
     }
     if (CGRectIsEmpty(frame) || !CGRectContainsRect(cell.bounds, frame)) {
         [state clear];
         return;
     }
-    [state reserveSpaceIn:inset];
+    [state restore];
     if (!state.marker) state.marker = catalogBadge();
     place(state.marker, cell, frame);
     // Reconfiguration can put an opaque Spotify content layer above a
@@ -477,7 +771,7 @@ void EACRowLayout(id row) {
         decorate(live);
         // Initial layout may precede the asynchronous subtitle. Retry once
         // per reuse, even while the finger is tracking, without a new timer.
-        if (!state.rechecked && !state.marker.superview) {
+        if (!state.rechecked && !state.marker.superview && !state.view) {
             state.rechecked = YES;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
                 UIView *candidate = weak;
@@ -566,7 +860,15 @@ static void styleList(UIScrollView *list) {
 @interface EACOverlay : NSObject
 @property(nonatomic, strong) EACBadge *mini;
 @property(nonatomic, strong) EACBadge *playerMarker;
+@property(nonatomic, strong) EACGlyphStyle *playerStyle;
 @property(nonatomic, strong) EACModeButton *button;
+@property(nonatomic, weak) UIView *artwork;
+@property(nonatomic, weak) UIView *header;
+@property(nonatomic, weak) UIView *infoPanel;
+@property(nonatomic, strong) NSArray<NSLayoutConstraint *> *playerConstraints;
+@property(nonatomic, weak) UIView *layoutAnchor;
+@property(nonatomic) BOOL available;
+@property(nonatomic) BOOL placing;
 @property(nonatomic, strong) NSTimer *timer;
 @property(nonatomic) BOOL reading;
 @property(nonatomic, copy) NSString *menuID;
@@ -683,9 +985,9 @@ static void styleList(UIScrollView *list) {
 }
 
 // The full player has a dedicated metadata controller, not a track row.
-// Cover the stock E without touching Spotify's view or its constraints.
-// Some layouts draw it inline or omit it. Use the mode button in that case.
+// Reuse a native glyph when present. Layouts without one put E in the control.
 - (void)showAvailability:(BOOL)available inInfo:(UIView *)info {
+    UIView *glyph = nil;
     CGRect slot = CGRectZero;
     if (available && info) {
         NSMutableArray<UIView *> *nodes = [NSMutableArray arrayWithObject:info];
@@ -696,6 +998,7 @@ static void styleList(UIScrollView *list) {
                 CGRect frame = glyphFrame([v convertRect:v.bounds toView:info], info.bounds);
                 if (!CGRectIsEmpty(frame) &&
                     CGRectIntersectsRect(info.window.bounds, [info convertRect:frame toView:info.window])) {
+                    glyph = glyphContent(v);
                     slot = frame;
                     break;
                 }
@@ -703,7 +1006,9 @@ static void styleList(UIScrollView *list) {
             [nodes addObjectsFromArray:v.subviews];
         }
     }
-    if (CGRectIsEmpty(slot)) {
+    if (glyph && !self.playerStyle) self.playerStyle = [EACGlyphStyle new];
+    if (CGRectIsEmpty(slot) || [self.playerStyle style:glyph inline:NO]) {
+        if (!glyph) [self.playerStyle restore];
         [self.playerMarker removeFromSuperview];
     } else {
         if (!self.playerMarker) self.playerMarker = catalogBadge();
@@ -719,37 +1024,122 @@ static void styleList(UIScrollView *list) {
         [self.mini.accessibilityLabel stringByAppendingString:@", есть версия без цензуры"];
 }
 
+- (void)unpin {
+    if (self.playerConstraints.count) [NSLayoutConstraint deactivateConstraints:self.playerConstraints];
+    self.playerConstraints = nil;
+    self.layoutAnchor = nil;
+    [self.button removeFromSuperview];
+}
+
+// Keep the control inside the player through interactive transitions. Only
+// a valid replacement host may take ownership from the current artwork.
 - (void)showPlayer:(UIView *)header artwork:(UIView *)art {
-    // Use the nearest interactive parent so the badge can be tapped even
-    // when the artwork itself is a non-interactive UIImageView.
-    UIView *host = art ?: header;
-    while (host && !host.userInteractionEnabled) host = host.superview;
-    if (!host || [host isKindOfClass:UIWindow.class]) { [self.button removeFromSuperview]; return; }
+    if (!self.button || self.placing) return;
+    if (!art && self.artwork.window && !self.artwork.hidden) art = self.artwork;
     UIView *anchor = art ?: header;
+    UIView *host = anchor;
+    while (host && (!host.userInteractionEnabled || (!art && host.bounds.size.height < 160)))
+        host = host.superview;
+    if (!host || [host isKindOfClass:UIWindow.class] || !anchor.window) return;
     CGRect b = [anchor convertRect:anchor.bounds toView:host];
-    CGFloat preferred = ceil(self.button.caption.intrinsicContentSize.width) +
-                        (self.button.fallback.hidden ? 65 : 87);
-    CGFloat width = preferred;
-    width = MIN(width, CGRectGetWidth(host.bounds)-32);
+    CGFloat preferred = MAX(96, ceil(self.button.caption.intrinsicContentSize.width) +
+                            (self.button.fallback.hidden ? 65 : 87));
+    CGFloat width = MIN(preferred, CGRectGetWidth(host.bounds)-32);
     if (art) width = MIN(width, CGRectGetWidth(b)-24);
-    CGRect f = CGRectMake(CGRectGetMaxX(b)-width-12, CGRectGetMaxY(b)-50, width, 44);
-    if (!art) {
-        // Canvas / video mode: below the header, clear of the more button.
-        while (host && host.bounds.size.height < 160) host = host.superview;
-        if (!host || [host isKindOfClass:UIWindow.class]) { [self.button removeFromSuperview]; return; }
-        b = [header convertRect:header.bounds toView:host];
-        width = MIN(preferred, CGRectGetWidth(host.bounds)-32);
-        f = CGRectMake(CGRectGetMinX(host.bounds)+16, CGRectGetMaxY(b)+4, width, 44);
+    CGRect f = art ? CGRectMake(CGRectGetMaxX(b)-width-12, CGRectGetMaxY(b)-50, width, 44) :
+                     CGRectMake(CGRectGetMinX(host.bounds)+16, CGRectGetMaxY(b)+4, width, 44);
+    if (width < 96 || !CGRectContainsRect(host.bounds, f)) return;
+    self.placing = YES;
+    self.artwork = art;
+    [UIView performWithoutAnimation:^{
+        EACModeButton *control = self.button;
+        if (control.superview != host || self.layoutAnchor != anchor || !self.playerConstraints.lastObject.active) {
+            [self unpin];
+            self.layoutAnchor = anchor;
+            control.translatesAutoresizingMaskIntoConstraints = NO;
+            // Supply a first frame even if Spotify is already in its last
+            // layout pass. UIKit owns subsequent placement during swipes.
+            place(control, host, f);
+            self.playerConstraints = @[
+                [control.widthAnchor constraintEqualToConstant:width],
+                [control.heightAnchor constraintEqualToConstant:44],
+                art ? [control.rightAnchor constraintEqualToAnchor:anchor.rightAnchor constant:-12] :
+                      [control.leftAnchor constraintEqualToAnchor:host.leftAnchor constant:16],
+                art ? [control.bottomAnchor constraintEqualToAnchor:anchor.bottomAnchor constant:-6] :
+                      [control.topAnchor constraintEqualToAnchor:anchor.bottomAnchor constant:4]
+            ];
+            [NSLayoutConstraint activateConstraints:self.playerConstraints];
+        } else if (self.playerConstraints.firstObject.constant != width) {
+            self.playerConstraints.firstObject.constant = width;
+        }
+        if (host.subviews.lastObject != control) [host bringSubviewToFront:control];
+    }];
+    self.placing = NO;
+}
+
+// CoverArtTiltView is shared by albums and playlists. Only the full player
+// may adopt the button. Compare horizontal centers so a vertical drag does
+// not hand the button to a prefetched neighbor.
+static BOOL playerCover(UIView *v) {
+    if (!named(v, "CoverArtTiltView") || !v.window || v.hidden || v.bounds.size.width <= 160) return NO;
+    for (UIView *p = v.superview; p; p = p.superview) {
+        if (named(p, "NowPlaying_BarImpl") || named(p.nextResponder, "NowPlaying_BarImpl")) return NO;
+        if (named(p, "NowPlaying_") || named(p.nextResponder, "NowPlaying_")) return YES;
     }
-    if (width < 96 || !CGRectContainsRect(host.bounds, f)) {
-        [self.button removeFromSuperview];
+    return NO;
+}
+
+static CGFloat distanceToCenter(UIView *art) {
+    UIWindow *window = art.window;
+    if (!window || !shown(art)) return CGFLOAT_MAX;
+    CGRect f = [art convertRect:art.bounds toView:window];
+    if (!CGRectIntersectsRect(window.bounds, f)) return CGFLOAT_MAX;
+    return fabs(CGRectGetMidX(f) - CGRectGetMidX(window.bounds));
+}
+
+- (void)playerLayout:(UIView *)view {
+    if (self.placing || !self.button) return;
+    if (!view.window) {
+        if (view == self.artwork) {
+            self.artwork = nil;
+            [self unpin];
+            if (self.header.window) [self showPlayer:self.header artwork:nil];
+        }
         return;
     }
-    place(self.button, host, f);
-    if (host.subviews.lastObject != self.button) [host bringSubviewToFront:self.button];
+    if (view.window.windowLevel != UIWindowLevelNormal ||
+        ![view.window.windowScene.session.role isEqual:UIWindowSceneSessionRoleApplication]) return;
+    if (named(view.nextResponder, "InformationElementsUnit")) {
+        self.infoPanel = view;
+        [self showAvailability:self.available inInfo:view];
+        [self showPlayer:self.header artwork:nil];
+    } else if (named(view.nextResponder, "HeaderElementsUnit")) {
+        self.header = view;
+        [self showPlayer:view artwork:nil];
+    } else if ([view isKindOfClass:UICollectionView.class]) {
+        UIView *best = nil;
+        CGFloat distance = CGFLOAT_MAX;
+        // Walk visible cover cells only. No window traversal on a scroll.
+        for (UICollectionViewCell *cell in ((UICollectionView *)view).visibleCells) {
+            NSMutableArray<UIView *> *nodes = [NSMutableArray arrayWithObject:cell];
+            for (NSUInteger i = 0; i < nodes.count && i < 48; ++i) {
+                UIView *v = nodes[i];
+                if (!shown(v) || v == self.button) continue;
+                if (playerCover(v)) {
+                    CGFloat d = distanceToCenter(v);
+                    if (d < distance) { best = v; distance = d; }
+                } else [nodes addObjectsFromArray:v.subviews];
+            }
+        }
+        if (best) [self showPlayer:nil artwork:best];
+    } else if (playerCover(view) && (view == self.artwork ||
+               distanceToCenter(view) <= distanceToCenter(self.artwork))) {
+        [self showPlayer:nil artwork:view];
+    }
 }
 
 - (void)render:(EACStatus)status window:(UIWindow *)window track:(NSString *)key excluded:(BOOL)excluded available:(BOOL)available {
+    self.available = available;
     [self paint:status track:key excluded:excluded];
     UIView *bar = nil, *header = nil, *art = nil, *info = nil;
     NSMutableArray<UIScrollView *> *lists = [NSMutableArray array];
@@ -793,14 +1183,7 @@ static void styleList(UIScrollView *list) {
             else if (!bar && named(controller, "NowPlayingBarContainerViewController")) bar = v;
             else if (named(controller, "NowPlaying_") && named(controller, "HeaderElementsUnit")) header = v;
         }
-        if (named(v, "CoverArtTiltView") && v.bounds.size.width > 160) {
-            for (UIView *parent = v.superview; parent; parent = parent.superview) {
-                if (named(parent, "NowPlaying_") || named(parent.nextResponder, "NowPlaying_")) {
-                    if (CGRectIntersectsRect(window.bounds, [v convertRect:v.bounds toView:window])) art = v;
-                    break;
-                }
-            }
-        }
+        if (playerCover(v) && distanceToCenter(v) < distanceToCenter(art)) art = v;
         if ([v isKindOfClass:UITableView.class] || [v isKindOfClass:UICollectionView.class]) {
             if (v.bounds.size.width >= 84 && v.bounds.size.height >= 30 &&
                 CGRectIntersectsRect(window.bounds, [v convertRect:v.bounds toView:window]))
@@ -809,8 +1192,11 @@ static void styleList(UIScrollView *list) {
         [nodes addObjectsFromArray:v.subviews];
     }
     [self showMini:available ? bar : nil];
+    if (info) self.infoPanel = info;
+    else if (self.infoPanel.window == window && shown(self.infoPanel)) info = self.infoPanel;
     [self showAvailability:available inInfo:info];
-    [self showPlayer:header artwork:art];
+    if (header) self.header = header;
+    [self showPlayer:header ?: self.header artwork:art];
     if (indexForUI) {
         for (UIScrollView *list in lists) {
             if (list == bar || (bar && [list isDescendantOfView:bar]) || skipRow(list)) continue;
@@ -856,11 +1242,18 @@ static void styleList(UIScrollView *list) {
 }
 @end
 
+static EACOverlay *playerUI;
+
+void EACPlayerLayout(id view) {
+    if (NSThread.isMainThread && [view isKindOfClass:UIView.class]) [playerUI playerLayout:view];
+}
+
 void EACStartUI(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         dispatch_async(dispatch_get_main_queue(), ^{
             EACOverlay *ui = [EACOverlay new];
+            playerUI = ui;
             NSNotificationCenter *events = NSNotificationCenter.defaultCenter;
             [events addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(__unused NSNotification *note) { [ui start]; }];

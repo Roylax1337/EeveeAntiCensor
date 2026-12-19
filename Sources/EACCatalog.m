@@ -268,9 +268,53 @@ static NSCharacterSet *rowControls(void) {
         [self rememberRow:key title:[pair objectForKey:@"spotify_title"] artists:[pair objectForKey:@"artists"]];
     }
     _displayNames = [displayNames copy];
+    _sourceIDs = [NSSet setWithArray:links.allKeys];
+    _albumIDs = [NSMutableSet set];
+    _albumNames = [NSMutableDictionary dictionary];
+    // The title track alone cannot establish that an album contains it.
+    // These are separate catalog members of Slava KPSS release 23755687.
+    [self importAlbums:@[@{@"title":@"Ангельское True", @"artist":@"Slava KPSS",
+                           @"members":@[@"107970516", @"107970523", @"107769753", @"107970505",
+                                        @"105333543", @"104798552", @"107970506", @"107970520"]}]];
     // Only new names observed on this device need persistence.
     [_learned removeAllObjects];
     return self;
+}
+
+static NSArray *albumKey(NSString *title, NSString *artist) {
+    NSString *name = normalize(title), *credit = artistKey(normalize(artist));
+    return name.length && credit.length ? @[name, credit] : nil;
+}
+
+- (void)importAlbums:(NSArray *)albums {
+    for (id release in array(albums)) {
+        if (![release isKindOfClass:NSDictionary.class]) continue;
+        for (id key in array([release objectForKey:@"members"])) {
+            if (![_sourceIDs containsObject:key]) continue;
+            [self rememberAlbum:nil title:[release objectForKey:@"title"] artist:[release objectForKey:@"artist"]];
+            break;
+        }
+    }
+}
+
+- (BOOL)rememberAlbum:(NSString *)albumID title:(NSString *)title artist:(NSString *)artist {
+    BOOL identified = text(albumID).length == 22;
+    BOOL added = identified && ![_albumIDs containsObject:albumID] && _albumIDs.count < 4096;
+    if (added) [_albumIDs addObject:albumID];
+    NSArray *key = albumKey(title, artist);
+    if (!key || _albumNames.count >= 4096) return added;
+    NSString *old = [_albumNames objectForKey:key];
+    if (old && (old.length || !identified)) return added;
+    [_albumNames setObject:identified ? albumID : @"" forKey:key];
+    return YES;
+}
+
+- (BOOL)hasAlbum:(NSString *)albumID title:(NSString *)title artist:(NSString *)artist {
+    if (albumID && [_albumIDs containsObject:albumID]) return YES;
+    NSArray *key = albumKey(title, artist);
+    NSString *known = key ? [_albumNames objectForKey:key] : nil;
+    // A different Spotify URI is a different edition, even with identical text.
+    return known && (!known.length || !albumID.length || [known isEqual:albumID]);
 }
 
 - (NSDictionary *)displayNameForID:(NSString *)spotifyID { return [_displayNames objectForKey:spotifyID]; }
@@ -591,6 +635,31 @@ static NSCharacterSet *rowControls(void) {
 }
 @end
 
+BOOL EACPlayCount(NSString *value) {
+    if (!text(value).length || value.length > 32) return NO;
+    return [value rangeOfString:@"^[0-9]+(?:[.,'’ \\u00a0\\u202f][0-9]{3})*$"
+                        options:NSRegularExpressionSearch].location != NSNotFound;
+}
+
+NSString *EACAlbumSubtitle(NSString *value) {
+    if (!text(value).length || value.length > 512) return nil;
+    NSCharacterSet *space = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    NSString *s = [value stringByTrimmingCharactersInSet:rowControls()];
+    s = [s stringByTrimmingCharactersInSet:space];
+    if (EACExplicitPrefix(s)) s = [[s substringFromIndex:2] stringByTrimmingCharactersInSet:space];
+    NSArray *parts = [s componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"·•∙⋅‧"]];
+    NSString *kind = [[parts.firstObject stringByTrimmingCharactersInSet:space] lowercaseString];
+    if (![@[@"album", @"альбом", @"ep", @"single", @"сингл", @"мини-альбом"] containsObject:kind]) return nil;
+    return parts.count > 1 ? [[parts objectAtIndex:1] stringByTrimmingCharactersInSet:space] : @"";
+}
+
+NSString *EACAlbumID(NSString *value) {
+    if (!text(value).length || value.length > 512 || ![value containsString:@"album"]) return nil;
+    NSRange match = [value rangeOfString:@"(?:spotify:album:|open[.]spotify[.]com/(?:intl-[a-zA-Z-]+/)?album/)[a-zA-Z0-9]{22}(?![a-zA-Z0-9])"
+                                 options:NSRegularExpressionSearch];
+    return match.location == NSNotFound ? nil : [value substringWithRange:NSMakeRange(NSMaxRange(match) - 22, 22)];
+}
+
 NSString *EACRowID(NSString *value) {
     if (!text(value).length || value.length > 512) return nil;
     NSRange match = [value rangeOfString:@"(?:spotify:track:|open[.]spotify[.]com/(?:intl-[a-zA-Z-]+/)?track/)[a-zA-Z0-9]{22}(?![a-zA-Z0-9])"
@@ -602,6 +671,51 @@ NSString *EACRowID(NSString *value) {
 
 static NSRegularExpression *regex(NSString *pattern) {
     return [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:NULL];
+}
+
+// Bind the album link in the README to the corresponding manifest discs.
+// A listing or cover alone is insufficient. importAlbums checks storage IDs.
+NSArray *EACCommunityAlbums(NSString *readme, NSDictionary *manifest, BOOL html) {
+    if (![manifest isKindOfClass:NSDictionary.class]) return @[];
+    NSMutableDictionary *releases = [NSMutableDictionary dictionary];
+    for (id source in array([manifest objectForKey:@"sources"])) {
+        if (![source isKindOfClass:NSDictionary.class]) continue;
+        id albums = [source objectForKey:@"albums"];
+        if ([albums isKindOfClass:NSDictionary.class]) [releases addEntriesFromDictionary:albums];
+    }
+    if (!releases.count) return @[];
+    NSRegularExpression *album = regex(html
+        ? @"href=\"https://music[.]yandex[.]ru/album/([0-9]+)\">([^<]+)</a>"
+        : @"\\[([^|]{1,512}?)\\]\\(https://music[.]yandex[.]ru/album/([0-9]+)\\)");
+    NSRegularExpression *artist = regex(html
+        ? @"href=\"https://music[.]yandex[.]ru/artist/[0-9]+\">([^<]+)</a>"
+        : @"\\[([^|]{1,256}?)\\]\\(https://music[.]yandex[.]ru/artist/[0-9]+\\)");
+    NSMutableArray *result = [NSMutableArray array];
+    for (NSString *line in [text(readme) componentsSeparatedByString:html ? @"</tr>" : @"\n"]) @autoreleasepool {
+        if (line.length > 8192 || ![line containsString:@"ru/album/"]) continue;
+        NSTextCheckingResult *hit = [album firstMatchInString:line options:0 range:NSMakeRange(0, line.length)];
+        if (!hit) continue;
+        NSString *key = [line substringWithRange:[hit rangeAtIndex:html ? 1 : 2]];
+        id release = [releases objectForKey:key];
+        if (![release isKindOfClass:NSDictionary.class]) continue;
+        NSUInteger pos = NSMaxRange(hit.range);
+        NSTextCheckingResult *name = [artist firstMatchInString:line options:0 range:NSMakeRange(pos, line.length-pos)];
+        if (!name) continue;
+        NSMutableArray *members = [NSMutableArray array];
+        for (id disc in array([release objectForKey:@"volumes"])) {
+            for (id track in array(disc)) {
+                if (![track isKindOfClass:NSDictionary.class]) continue;
+                id raw = [track objectForKey:@"id"];
+                NSString *member = [raw isKindOfClass:NSNumber.class] ? [raw stringValue] : text(raw);
+                if (EACValidTrackKey(member) && members.count < 512) [members addObject:member];
+            }
+        }
+        if (members.count) [result addObject:@{@"members":members,
+            @"title":[line substringWithRange:[hit rangeAtIndex:html ? 2 : 1]],
+            @"artist":[line substringWithRange:[name rangeAtIndex:1]]}];
+        [releases removeObjectForKey:key];
+    }
+    return result;
 }
 
 NSArray *EACCommunityRows(NSString *readme, NSDictionary *manifest, BOOL html, NSMutableDictionary *durations) {

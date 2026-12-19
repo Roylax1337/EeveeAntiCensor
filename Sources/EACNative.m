@@ -153,7 +153,15 @@ static NSDictionary *metadata(id track, NSNumber *duration) {
         ms = value > 10000 ? value : value * 1000;
     }
     if (!isfinite(ms) || ms < 1000 || ms >= 86400000) ms = 0;
-    return @{@"title":title, @"artists":[artists copy], @"durationMS":@(ms)};
+    id release = field(track, @"album");
+    NSString *album = nameValue(meta[@"album_name"]) ?: nameValue(meta[@"album_title"]) ?:
+                      nameValue(field(track, @"albumTitle")) ?: nameValue(field(track, @"albumName")) ?:
+                      nameValue(field(release, @"name")) ?: nameValue(field(release, @"title"));
+    id uri = meta[@"album_uri"] ?: field(track, @"albumURI") ?: field(release, @"URI") ?: field(release, @"uri");
+    NSString *albumID = EACAlbumID([uri isKindOfClass:NSURL.class] ? [uri absoluteString] : nameValue(uri));
+    return @{@"title":title, @"artists":[artists copy], @"durationMS":@(ms),
+             @"album":album ?: @"", @"albumID":albumID ?: @"",
+             @"albumArtist":nameValue(meta[@"album_artist_name"]) ?: primary ?: artists.firstObject};
 }
 
 static NSData *decode(NSURL *url, unsigned rate) {
@@ -417,16 +425,16 @@ static void finishCatalog(EACCatalogResult result) {
 }
 
 static BOOL saveIndex(NSURL *file, NSArray *rows, NSArray *matches, NSArray *extras,
-                      NSDictionary *durations, BOOL complete) {
+                      NSDictionary *durations, NSArray *albums, BOOL complete) {
     NSDictionary *snapshot = @{@"rows":rows, @"matches":matches, @"extras":extras,
-                               @"durations":durations, @"schema":@3,
+                               @"durations":durations, @"albums":albums, @"schema":@4,
                                @"updated":@(complete ? NSDate.date.timeIntervalSince1970 : 0)};
     NSData *data = [NSJSONSerialization dataWithJSONObject:snapshot options:0 error:nil];
     return [data writeToURL:file atomically:YES];
 }
 
 static void refreshCommunity(NSURL *file, NSArray *rows, NSArray *matches, NSArray *oldExtras,
-                             NSDictionary *oldDurations, BOOL primaryOK) {
+                             NSDictionary *oldDurations, NSArray *oldAlbums, BOOL primaryOK) {
     fetchDocuments(@{
         @"html":@"Hazzz895/FckCensorData/refs/heads/main/README.md",
         @"legacy":@"Hazzz895/FckCensorData/refs/heads/main/list_v2.json",
@@ -438,6 +446,7 @@ static void refreshCommunity(NSURL *file, NSArray *rows, NSArray *matches, NSArr
         BOOL anySource = primaryOK;
         NSMutableSet *known = [NSMutableSet set];
         NSMutableArray *extra = [NSMutableArray array];
+        NSMutableArray *albums = [NSMutableArray array];
         for (id row in rows)
             if ([row isKindOfClass:NSDictionary.class] && row[@"id"]) [known addObject:row[@"id"]];
         for (NSString *name in @[@"html", @"markdown"]) {
@@ -445,6 +454,7 @@ static void refreshCommunity(NSURL *file, NSArray *rows, NSArray *matches, NSArr
             NSString *readme = files[name] ? [[NSString alloc] initWithData:files[name] encoding:NSUTF8StringEncoding] : nil;
             id manifest = parseJSON(files[html ? @"legacy" : @"stores"]);
             NSArray *feed = EACCommunityRows(readme, manifest, html, durations);
+            if (feed.count) [albums addObjectsFromArray:EACCommunityAlbums(readme, manifest, html)];
             if (!readme.length || !feed.count) complete = NO;
             if (feed.count) anySource = YES;
             for (NSDictionary *row in feed) {
@@ -457,6 +467,8 @@ static void refreshCommunity(NSURL *file, NSArray *rows, NSArray *matches, NSArr
         // Keep the last working records on a partial fetch. A successful
         // refresh can also retire entries that the sources have removed.
         if (!complete) {
+            for (NSDictionary *entry in oldAlbums)
+                if (![albums containsObject:entry]) [albums addObject:entry];
             for (NSDictionary *row in oldExtras) {
                 if (![row isKindOfClass:NSDictionary.class] || ![row[@"id"] isKindOfClass:NSString.class]) continue;
                 if (![known containsObject:row[@"id"]]) [extra addObject:row];
@@ -464,10 +476,11 @@ static void refreshCommunity(NSURL *file, NSArray *rows, NSArray *matches, NSArr
             for (NSString *key in oldDurations)
                 if (!durations[key]) durations[key] = oldDurations[key];
         }
-        BOOL saved = saveIndex(file, rows, matches, extra, durations, complete);
-        if (![extra isEqual:oldExtras] || ![durations isEqual:oldDurations]) {
+        BOOL saved = saveIndex(file, rows, matches, extra, durations, albums, complete);
+        if (![extra isEqual:oldExtras] || ![durations isEqual:oldDurations] || ![albums isEqual:oldAlbums]) {
             EACCatalog *fresh = [[EACCatalog alloc] initWithRows:[rows arrayByAddingObjectsFromArray:extra]
                                                         matches:matches durations:durations];
+            [fresh importAlbums:albums];
             publish(fresh);
         }
         finishCatalog(complete && saved ? EACCatalogChecked : EACCatalogPartial);
@@ -483,18 +496,19 @@ static void loadCatalog(EACCatalogCompletion manual) {
     id cache = parseJSON([NSData dataWithContentsOfURL:file]);
     if (![cache isKindOfClass:NSDictionary.class]) cache = @{};
     NSArray *rows = asList(cache[@"rows"]), *matches = asList(cache[@"matches"]);
-    NSArray *extra = asList(cache[@"extras"]);
+    NSArray *extra = asList(cache[@"extras"]), *albums = asList(cache[@"albums"]);
     NSDictionary *durations = [cache[@"durations"] isKindOfClass:NSDictionary.class] ? cache[@"durations"] : @{};
     if (!rows.count) {
         rows = asList(parseJSON([NSData dataWithContentsOfURL:[folder URLByAppendingPathComponent:@"merged.json"]]));
         matches = asList(parseJSON([NSData dataWithContentsOfURL:[folder URLByAppendingPathComponent:@"spotify-matches.json"]]));
     }
     EACCatalog *local = [[EACCatalog alloc] initWithRows:[rows arrayByAddingObjectsFromArray:extra] matches:matches durations:durations];
+    [local importAlbums:albums];
     if (local.count && !manual) {
         publish(local);
         double age = NSDate.date.timeIntervalSince1970 - [number(cache, @"updated") doubleValue];
-        // Keep the old snapshot usable offline, but fetch manifest-only rows on upgrade.
-        if ([cache[@"schema"] isEqual:@3] && durations.count && local.pairCount > 1 &&
+        // Keep the old snapshot usable offline, but fetch album membership on upgrade.
+        if ([cache[@"schema"] isEqual:@4] && durations.count && local.pairCount > 1 &&
             age >= 0 && age < 12*3600) return;
     }
     catalogWaiters = [NSMutableArray array];
@@ -506,23 +520,24 @@ static void loadCatalog(EACCatalogCompletion manual) {
         NSArray *newRows = asList(parseJSON(files[@"rows"]));
         NSArray *newMatches = asList(parseJSON(files[@"matches"]));
         EACCatalog *index = [[EACCatalog alloc] initWithRows:[newRows arrayByAddingObjectsFromArray:extra] matches:newMatches durations:durations];
+        [index importAlbums:albums];
         if (newRows.count < 100 || !newMatches.count ||
             index.count < MAX(100UL, local.count * 4 / 5) ||
             index.pairCount < MAX(2UL, local.pairCount * 4 / 5)) {
             dispatch_async(work, ^{ catalogFailed = YES; });
             // Continue with the cached ID table and its rejection list if
             // the independent community feed is reachable during an outage.
-            if (local.pairCount > 1) refreshCommunity(file, rows, matches, extra, durations, NO);
+            if (local.pairCount > 1) refreshCommunity(file, rows, matches, extra, durations, albums, NO);
             else finishCatalog(EACCatalogUnavailable);
             return;
         }
         if (![rows isEqual:newRows] || ![matches isEqual:newMatches]) {
             // Publish the primary feed immediately. Until both community
             // sources finish, a relaunch should still retry the update.
-            saveIndex(file, newRows, newMatches, extra, durations, NO);
+            saveIndex(file, newRows, newMatches, extra, durations, albums, NO);
             publish(index);
         }
-        refreshCommunity(file, newRows, newMatches, extra, durations, YES);
+        refreshCommunity(file, newRows, newMatches, extra, durations, albums, YES);
     });
 }
 

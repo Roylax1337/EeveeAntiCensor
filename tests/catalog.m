@@ -288,9 +288,38 @@ static void checkFeed(void) {
     assert(!EACCommunityRows(markdown, nil, NO, nil).count);
 }
 
+static void checkReleaseRows(void) {
+    assert(EACPlayCount(@"3.876.413") && EACPlayCount(@"118,509") && EACPlayCount(@"2 033 920"));
+    assert(!EACPlayCount(@"3:41") && !EACPlayCount(@"12.34") && !EACPlayCount(@"163ONMYNECK"));
+    assert([EACAlbumSubtitle(@"Album · Slava KPSS") isEqual:@"Slava KPSS"]);
+    assert([EACAlbumSubtitle(@"Альбом • Слава КПСС") isEqual:@"Слава КПСС"]);
+    assert(!EACAlbumSubtitle(@"Playlist • Slava KPSS"));
+    assert(!EACAlbumID(@"spotify:track:1111111111111111111111"));
+    assert([EACAlbumID(@"spotify:album:1111111111111111111111") isEqual:known]);
+    EACCatalog *c = [[EACCatalog alloc] initWithRows:@[row(@"7", @"Тест", @"Слава КПСС")] matches:nil];
+    assert(![c hasAlbum:nil title:@"Тест" artist:@"Slava KPSS"]);
+    NSString *md = @"| [Альбом](https://music.yandex.ru/album/19) | [Слава КПСС](https://music.yandex.ru/artist/123) |";
+    NSString *html = @"<a href=\"https://music.yandex.ru/album/19\">Альбом</a><a href=\"https://music.yandex.ru/artist/123\">Слава КПСС</a></tr>";
+    NSDictionary *manifest = @{@"sources":@[@{@"albums":@{@"19":@{@"volumes":@[@[@{@"id":@"8"}], @[@{@"id":@7}]]}}}]};
+    NSArray *albums = EACCommunityAlbums(md, manifest, NO);
+    assert(albums.count == 1 && [albums isEqual:EACCommunityAlbums(html, manifest, YES)]);
+    [c importAlbums:albums];
+    assert([c hasAlbum:nil title:@"Альбом" artist:@"Slava KPSS"]);
+    assert(![c hasAlbum:nil title:@"Альбом" artist:@"Другой"]);
+    assert([c rememberAlbum:known title:@"Альбом" artist:@"Слава КПСС"]);
+    assert([c hasAlbum:known title:nil artist:nil]);
+    assert(![c hasAlbum:unknown title:@"Альбом" artist:@"Slava KPSS"]);
+    EACCatalog *removed = [[EACCatalog alloc] initWithRows:@[] matches:nil];
+    [removed importAlbums:albums];
+    assert(![removed hasAlbum:nil title:@"Альбом" artist:@"Slava KPSS"]);
+    EACCatalog *example = [[EACCatalog alloc] initWithRows:@[row(@"107970516", @"Пачка", @"Слава КПСС")] matches:nil];
+    assert([example hasAlbum:nil title:@"Ангельское True" artist:@"Slava KPSS"]);
+}
+
 int main(void) {
     @autoreleasepool {
         checkLookup();
+        checkReleaseRows();
         checkReviewedVersions();
         checkTrackRow();
         checkLearnedNames();
