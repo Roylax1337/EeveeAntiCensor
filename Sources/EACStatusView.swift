@@ -2,6 +2,57 @@ import Combine
 import EACBridge
 import SwiftUI
 
+// Spotify draws its mini-player above Eevee's hosting view. Keep the
+// clearance inside the scrollable list so the last action can scroll past it.
+private struct EACPlayerClearance: View {
+    var body: some View {
+        Section {
+            Color.clear
+                .frame(height: 112)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct EACCatalogMenu: View {
+    let subtitle: String
+    @Environment(\.openURL) private var openURL
+
+    private func source(_ title: String, icon: String, path: String) -> some View {
+        Button {
+            if let url = URL(string: "https://github.com/" + path) { openURL(url) }
+        } label: {
+            Label(title, systemImage: icon)
+        }
+    }
+
+    var body: some View {
+        Menu {
+            Section(header: Text("Источники каталога")) {
+                source("Spotify · AntiCensor Add-ons", icon: "music.note.list",
+                       path: "Kochan29k/spotify-anticensor-addons/tree/main/data")
+                source("Яндекс Музыка · FkCensorData", icon: "music.note",
+                       path: "fcensor-data/FkCensorData")
+                source("Архив · Hazzz895", icon: "archivebox",
+                       path: "Hazzz895/FckCensorData")
+            }
+        } label: {
+            HStack(spacing: 0) {
+                SettingsLabel(title: "Каталог", subtitle: subtitle, icon: "music.note.list", color: .purple)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityHint("Показать источники каталога")
+    }
+}
+
 struct EACStatusView: View {
     @State private var status = EACStatus(catalogCount: 0, phase: EACWaiting)
     @State private var reading = false
@@ -125,13 +176,7 @@ struct EACStatusView: View {
 
             Section(header: Text("Состояние")) {
                 SettingsLabel(title: item.label, icon: item.icon, color: item.color)
-                if let catalog = URL(string: "https://github.com/Kochan29k/spotify-anticensor-addons/tree/main/data") {
-                    Link(destination: catalog) {
-                        SettingsLabel(title: "Каталог", subtitle: catalogLabel,
-                                      icon: "music.note.list", color: .purple, chevron: true)
-                    }
-                    .accessibilityHint("Открыть базу треков на GitHub")
-                }
+                EACCatalogMenu(subtitle: catalogLabel)
                 Button(action: checkCatalog) {
                     SettingsLabel(title: "Обновить каталог",
                                   subtitle: checkingCatalog ? "Загрузка источников…" : catalogMessage,
@@ -169,6 +214,7 @@ struct EACStatusView: View {
                     .accessibilityHint("Открыть репозиторий проекта")
                 }
             }
+            EACPlayerClearance()
         }
         .eeveeSettingsStyle()
         .onAppear(perform: refresh)
@@ -293,6 +339,7 @@ private struct EACExclusionsView: View {
                     }
                 }
             }
+            EACPlayerClearance()
         }
         .eeveeSettingsStyle()
         .onAppear(perform: refresh)

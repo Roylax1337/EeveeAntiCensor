@@ -4,7 +4,7 @@
 
 **Бесшовная подмена треков на версии без цензуры в штатном плеере Spotify**
 
-[Релиз 1.0.0-beta.2](https://github.com/Roylax1337/EeveeAntiCensor/releases/tag/v1.0.0-beta.2) · [Сборки 1.0.0-beta.4](https://github.com/Roylax1337/EeveeAntiCensor/actions/workflows/feather.yml) · iOS 16.1+ · Spotify 9.2.2 · Eevee 7.5.1
+[Релиз 1.0.0-beta.2](https://github.com/Roylax1337/EeveeAntiCensor/releases/tag/v1.0.0-beta.2) · [Сборки 1.0.0-beta.5](https://github.com/Roylax1337/EeveeAntiCensor/actions/workflows/feather.yml) · iOS 16.1+ · Spotify 9.2.2 · Eevee 7.5.1
 
 [Скачать .deb](https://github.com/Roylax1337/EeveeAntiCensor/releases/tag/v1.0.0-beta.2) · [Установка](#установка) · [Скриншоты](#скриншоты) · [Видео](#видео) · [Сборка](docs/BUILD.md) · [Ошибки](https://github.com/Roylax1337/EeveeAntiCensor/issues/new?template=beta.md)
 
@@ -38,7 +38,7 @@ AntiCensor находит трек в [каталоге сообщества](ht
 
 ### Первый запуск
 
-**Настройки Spotify → Eevee → AntiCensor**. Внизу страницы отображается установленная версия. В бете 3 раздел **О проекте** открывает репозиторий на GitHub. Для первой загрузки каталога нужен интернет. Число записей в строке **Каталог** означает, что база готова. Нажатие открывает источник на GitHub.
+**Настройки Spotify → Eevee → AntiCensor**. В разделе **О проекте** указана установленная версия и доступна ссылка на GitHub. Для первой загрузки каталога нужен интернет. Когда база готова, в строке **Каталог** появляется число записей. С беты 5 нажатие открывает меню источников. Переход на GitHub происходит только после выбора источника.
 
 Для работы подмены нужны **Автоподмена**, скорость **1×** и выключенный кроссфейд. Если выбрана неверная запись, в раскрытом плеере доступно **меню на обложке → Исключить этот трек**.
 
