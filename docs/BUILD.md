@@ -2,7 +2,7 @@
 
 # Сборка EeveeAntiCensor
 
-Готовый пакет `EeveeAntiCensor-1.0.0-beta.7.deb` включает Eevee и зависимости. Промежуточный `EeveeAntiCensor-native.deb` для установки не подходит.
+Готовый пакет `EeveeAntiCensor-1.0.0-beta.8.deb` включает Eevee и зависимости. Промежуточный `EeveeAntiCensor-native.deb` для установки не подходит.
 
 Номер версии для настроек, пакета и архива Actions берётся из файла VERSION. Для проверки выбора релиза на Mac или Linux со Swift доступны команды ниже.
 
@@ -57,7 +57,7 @@ ls -lh "$out/verified/"
 Проверка контрольной суммы выполняется в папке с обоими файлами. При локальной сборке она находится в `$out/verified`.
 
 ```sh
-shasum -a 256 -c EeveeAntiCensor-1.0.0-beta.7.deb.sha256
+shasum -a 256 -c EeveeAntiCensor-1.0.0-beta.8.deb.sha256
 ```
 
 Результат `OK` подтверждает целостность пакета перед [установкой на iPhone](INSTALL.md). IPA и ключи подписи остаются у владельца устройства.
@@ -86,6 +86,8 @@ shasum -a 256 -c EeveeAntiCensor-1.0.0-beta.7.deb.sha256
 mkdir -p .build
 cc -std=c11 -O2 -Wall -Wextra -Werror -I Sources Sources/EACSync.c tests/sync.c -lm -o .build/sync
 .build/sync
+cc -std=c11 -O2 -Wall -Wextra -Werror -I Sources tests/player.c -lm -o .build/player
+.build/player
 curl -fsSL https://codeload.github.com/SideloadLabs/EeveeSpotifyReincarnated/tar.gz/85d61ac2efffbdc5e0c5298e692fca74ef797f63 -o .build/eevee.tar.gz
 python3 scripts/prepare_eevee.py .build/eevee.tar.gz --output .build/staged
 bash scripts/check_ios_sources.sh .build/staged
