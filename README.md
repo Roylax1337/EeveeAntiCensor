@@ -89,6 +89,11 @@ AntiCensor находит трек в [каталоге сообщества](ht
 
 https://github.com/user-attachments/assets/e9d61630-6452-4ab7-8a89-24e7c1366bb0
 
+## Другие проекты
+
+- **Spotify на ПК** — [AntiCensor Add-ons](https://github.com/Kochan29k/spotify-anticensor-addons) и [AntiCensor](https://github.com/vvertax/AntiCensor) для замены треков через Spicetify.
+- **Яндекс Музыка** — [F_ckCensor](https://github.com/S4YN3X/F_ckCensor) для прослушивания оригинальных версий треков и удалённых альбомов.
+
 ## Ограничения беты
 
 Поддерживается стерео 44,1 или 48 кГц на скорости 1× без наложения треков. Подмена работает при воспроизведении на iPhone. При Spotify Connect на другом устройстве звук обрабатывается там. Доступность CarPlay зависит от профиля подписи.
