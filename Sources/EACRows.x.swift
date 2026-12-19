@@ -16,7 +16,7 @@ class EACCollectionRow: ClassHook<UICollectionViewCell> {
 
     func didMoveToWindow() {
         orig.didMoveToWindow()
-        if target.window != nil { EACRowLayout(target) }
+        EACRowLayout(target)
     }
 
     func layoutSubviews() {
@@ -35,7 +35,7 @@ class EACTableRow: ClassHook<UITableViewCell> {
 
     func didMoveToWindow() {
         orig.didMoveToWindow()
-        if target.window != nil { EACRowLayout(target) }
+        EACRowLayout(target)
     }
 
     func layoutSubviews() {

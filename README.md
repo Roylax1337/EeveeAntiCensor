@@ -4,7 +4,7 @@
 
 **Бесшовная подмена треков на версии без цензуры в штатном плеере Spotify**
 
-`1.0.0-beta.2` · iOS 16.1+ · Spotify 9.2.2 · Eevee 7.5.1
+[Релиз 1.0.0-beta.2](https://github.com/Roylax1337/EeveeAntiCensor/releases/tag/v1.0.0-beta.2) · [Сборки 1.0.0-beta.3](https://github.com/Roylax1337/EeveeAntiCensor/actions/workflows/feather.yml) · iOS 16.1+ · Spotify 9.2.2 · Eevee 7.5.1
 
 [Скачать .deb](https://github.com/Roylax1337/EeveeAntiCensor/releases/tag/v1.0.0-beta.2) · [Установка](#установка) · [Скриншоты](#скриншоты) · [Видео](#видео) · [Сборка](docs/BUILD.md) · [Ошибки](https://github.com/Roylax1337/EeveeAntiCensor/issues/new?template=beta.md)
 
@@ -38,7 +38,7 @@ AntiCensor находит трек в [каталоге сообщества](ht
 
 ### Первый запуск
 
-**Настройки Spotify → Eevee → AntiCensor**. Внизу страницы отображается версия **1.0.0-beta.2**. Для первой загрузки каталога нужен интернет. Число записей в строке **Каталог** означает, что база готова. Нажатие открывает источник на GitHub.
+**Настройки Spotify → Eevee → AntiCensor**. Внизу страницы отображается установленная версия. В бете 3 раздел **О проекте** открывает репозиторий на GitHub. Для первой загрузки каталога нужен интернет. Число записей в строке **Каталог** означает, что база готова. Нажатие открывает источник на GitHub.
 
 Для работы подмены нужны **Автоподмена**, скорость **1×** и выключенный кроссфейд. Если выбрана неверная запись, в раскрытом плеере доступно **меню на обложке → Исключить этот трек**.
 
@@ -47,11 +47,17 @@ AntiCensor находит трек в [каталоге сообщества](ht
 - [Встроить пакет .deb в чистую IPA через Feather](docs/INSTALL.md)
 - [Собрать пакет из исходников](docs/BUILD.md)
 
+## Как находится трек
+
+Сначала AntiCensor ищет точное соответствие по Spotify ID. Если его нет, сверяет название и исполнителей. В бете 3 поиск также охватывает записи из альбомов в базе [F_ckCensor для Яндекс Музыки](https://github.com/S4YN3X/F_ckCensor), у которых нет отдельной страницы трека.
+
+Если подходят несколько версий, помогают состав исполнителей и длительность. При неоднозначном результате продолжает играть Spotify. Красная **E** означает, что запись найдена. Перед подменой твик также сверяет звук.
+
 ## Управление
 
 | В плеере | Что означает |
 | --- | --- |
-| Красная **E** в списках и раскрытом плеере | В каталоге есть подходящая запись. Серая **E** — обычная метка Spotify. |
+| Красная **E** в списках и плеере | В каталоге есть подходящая запись. Серая **E** — обычная метка Spotify. |
 | **Синхронизация** | Идёт поиск совпадающего момента в двух записях. |
 | **Подмена** и зелёная **E** в мини-плеере | Звучит версия из каталога. |
 | **В исключениях** | Для этого трека всегда звучит Spotify. |
@@ -80,7 +86,7 @@ https://github.com/user-attachments/assets/e9d61630-6452-4ab7-8a89-24e7c1366bb0
 
 - [EeveeSpotifyReincarnated](https://github.com/SideloadLabs/EeveeSpotifyReincarnated) — основа твика и настройки.
 - [AntiCensor](https://github.com/vvertax/AntiCensor) и [AntiCensor Add-ons](https://github.com/Kochan29k/spotify-anticensor-addons) — расширения для ПК, каталог и соответствия Spotify ID.
-- [FckCensorData](https://github.com/Hazzz895/FckCensorData) и [FkCensorData](https://github.com/fcensor-data/FkCensorData) — базы и хранилища сообщества.
+- [FckCensorData](https://github.com/Hazzz895/FckCensorData) и [FkCensorData](https://github.com/fcensor-data/FkCensorData) — базы сообщества, включая [описания альбомных треков и длительность](https://github.com/fcensor-data/FkCensorData/blob/main/list_v2.json).
 - [Остальные компоненты и лицензии](docs/BUILD.md#компоненты).
 
 Независимый проект без связи со Spotify. Пакет включает изменения Eevee. [Правила Spotify](https://www.spotify.com/legal/user-guidelines/) ограничивают модификацию приложения. Использование требует соответствующих прав на приложение и записи. IPA, музыка и сертификаты в проекте не распространяются.

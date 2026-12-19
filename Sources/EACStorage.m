@@ -11,12 +11,10 @@ BOOL EACMakeRoom(NSURL *folder, NSSet *protectedNames, uint64_t limit, uint64_t 
     NSArray *names = [fm contentsOfDirectoryAtPath:folder.path error:NULL];
     if (!names) return NO;
     NSMutableArray *candidates = [NSMutableArray array];
-    NSCharacterSet *invalid = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet];
     uint64_t total = incoming;
     for (NSString *name in names) {
         NSString *key = name.stringByDeletingPathExtension;
-        if (![name.pathExtension isEqual:@"mp3"] || !key.length || key.length > 14 ||
-            [key rangeOfCharacterFromSet:invalid].location != NSNotFound) continue;
+        if (![name.pathExtension isEqual:@"mp3"] || !EACValidTrackKey(key)) continue;
         NSString *path = [folder.path stringByAppendingPathComponent:name];
         NSDictionary *attrs = [fm attributesOfItemAtPath:path error:NULL];
         if (![[attrs objectForKey:NSFileType] isEqual:NSFileTypeRegular]) continue;

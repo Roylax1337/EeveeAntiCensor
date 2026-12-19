@@ -34,7 +34,7 @@ struct EACStatusView: View {
         case EACDecodeFailed: return ("Не удалось прочитать аудио", "exclamationmark.triangle.fill", .orange)
         case EACUnsupported: return ("Проверь скорость 1× и аудиовыход", "speaker.slash.fill", .orange)
         case EACUnknownTrack: return ("Не удалось определить трек", "questionmark.circle", .secondary)
-        case EACMissing: return ("Трек не найден в базе", "music.note", .secondary)
+        case EACMissing: return ("Нет точного совпадения", "music.note", .secondary)
         case EACWaitingAudio: return ("Ожидание аудиосигнала", "speaker.wave.2.fill", .secondary)
         default: return ("Ожидание данных плеера", "music.note", .secondary)
         }
@@ -70,7 +70,7 @@ struct EACStatusView: View {
         let item = display
         List {
             Section(header: Text("Воспроизведение"), footer: Text(
-                "Если в каталоге есть версия без цензуры, она включится после синхронизации. Отдельные треки можно исключить в меню AntiCensor на обложке плеера. Для них всегда звучит Spotify."
+                "Серая E — отметка Spotify. Красная E означает, что найдена запись в каталоге. Зелёная E в мини-плеере появляется во время подмены."
             )) {
                 SettingsToggle(title: "Автоподмена", subtitle: "Кроме исключений",
                                icon: "waveform", color: EeveeTheme.accent, isOn: automatic)
@@ -82,7 +82,7 @@ struct EACStatusView: View {
                 .disabled(status.phase == EACConflict)
             }
 
-            Section(header: Text("Состояние"), footer: Text("AntiCensor · 1.0.0-beta.2")) {
+            Section(header: Text("Состояние")) {
                 SettingsLabel(title: item.label, icon: item.icon, color: item.color)
                 if let catalog = URL(string: "https://github.com/Kochan29k/spotify-anticensor-addons/tree/main/data") {
                     Link(destination: catalog) {
@@ -90,6 +90,17 @@ struct EACStatusView: View {
                                       icon: "music.note.list", color: .purple, chevron: true)
                     }
                     .accessibilityHint("Открыть базу треков на GitHub")
+                }
+            }
+
+            Section(header: Text("О проекте")) {
+                if let repository = URL(string: "https://github.com/Roylax1337/EeveeAntiCensor") {
+                    Link(destination: repository) {
+                        SettingsLabel(title: "EeveeAntiCensor на GitHub", subtitle: "Версия 1.0.0-beta.3",
+                                      icon: "arrow.up.right.square",
+                                      color: EeveeTheme.accent, chevron: true)
+                    }
+                    .accessibilityHint("Открыть репозиторий проекта")
                 }
             }
         }

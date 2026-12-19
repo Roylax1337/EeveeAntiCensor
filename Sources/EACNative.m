@@ -128,7 +128,7 @@ static NSString *nameValue(id obj) {
     return [obj isKindOfClass:NSString.class] && [obj length] && [obj length] <= 512 ? [obj copy] : nil;
 }
 
-static NSDictionary *metadata(id track) {
+static NSDictionary *metadata(id track, NSNumber *duration) {
     id raw = field(track, @"metadata");
     NSDictionary *meta = [raw isKindOfClass:NSDictionary.class] ? raw : nil;
     NSString *title = nameValue(field(track, @"trackTitle")) ?: nameValue(field(track, @"name")) ?:
@@ -146,7 +146,14 @@ static NSDictionary *metadata(id track) {
     NSString *primary = nameValue(field(track, @"artistName")) ?: nameValue(meta[@"artist_name"]) ?:
                         nameValue(field(track, @"artistTitle")) ?: nameValue(field(track, @"artist"));
     if (primary) [artists addObject:primary];
-    return artists.count ? @{@"title":title, @"artists":[artists copy]} : nil;
+    if (!artists.count) return nil;
+    double ms = number(track, @"durationMs").doubleValue;
+    if (!ms) {
+        double value = (duration ?: number(track, @"duration")).doubleValue;
+        ms = value > 10000 ? value : value * 1000;
+    }
+    if (!isfinite(ms) || ms < 1000 || ms >= 86400000) ms = 0;
+    return @{@"title":title, @"artists":[artists copy], @"durationMS":@(ms)};
 }
 
 static NSData *decode(NSURL *url, unsigned rate) {
@@ -193,7 +200,7 @@ static void prepare(NSString *key);
 
 static NSURL *lookup(NSString *key, NSDictionary *info) {
     if (!key) return nil;
-    return [catalog lookup:key title:info[@"title"] artists:info[@"artists"]];
+    return [catalog lookup:key title:info[@"title"] artists:info[@"artists"] durationMS:[info[@"durationMS"] doubleValue]];
 }
 
 static void displayMatch(NSString *sid, NSDictionary *info) {
@@ -239,8 +246,7 @@ static void updateLinks(void) {
 }
 
 static NSURL *source(NSString *key) {
-    if (![key isKindOfClass:NSString.class] || !key.length || key.length > 14 ||
-        [key rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location != NSNotFound) return nil;
+    if (!EACValidTrackKey(key)) return nil;
     return [folder URLByAppendingPathComponent:[key stringByAppendingPathExtension:@"mp3"]];
 }
 
@@ -392,30 +398,30 @@ static void publish(EACCatalog *index) {
     });
 }
 
-static void saveIndex(NSURL *file, NSArray *rows, NSArray *matches, NSArray *extras) {
+static void saveIndex(NSURL *file, NSArray *rows, NSArray *matches, NSArray *extras, NSDictionary *durations) {
     NSDictionary *snapshot = @{@"rows":rows, @"matches":matches, @"extras":extras,
-                               @"updated":@(NSDate.date.timeIntervalSince1970)};
+                               @"durations":durations, @"schema":@3, @"updated":@(NSDate.date.timeIntervalSince1970)};
     NSData *data = [NSJSONSerialization dataWithJSONObject:snapshot options:0 error:nil];
     [data writeToURL:file atomically:YES];
 }
 
-static void refreshCommunity(NSURL *file, NSArray *rows, NSArray *matches, NSArray *oldExtras) {
+static void refreshCommunity(NSURL *file, NSArray *rows, NSArray *matches, NSArray *oldExtras, NSDictionary *oldDurations) {
     fetchDocuments(@{
         @"html":@"Hazzz895/FckCensorData/refs/heads/main/README.md",
         @"legacy":@"Hazzz895/FckCensorData/refs/heads/main/list_v2.json",
         @"markdown":@"fcensor-data/FkCensorData/refs/heads/main/README.md",
         @"stores":@"fcensor-data/FkCensorData/refs/heads/main/list_v2.json"
     }, ^(NSDictionary *files) {
+        NSMutableDictionary *durations = [NSMutableDictionary dictionary];
         NSMutableSet *known = [NSMutableSet set];
         NSMutableArray *extra = [NSMutableArray array];
         for (id row in rows)
             if ([row isKindOfClass:NSDictionary.class] && row[@"id"]) [known addObject:row[@"id"]];
         for (NSString *name in @[@"html", @"markdown"]) {
             BOOL html = [name isEqual:@"html"];
-            if (!files[name]) continue;
-            NSString *readme = [[NSString alloc] initWithData:files[name] encoding:NSUTF8StringEncoding];
+            NSString *readme = files[name] ? [[NSString alloc] initWithData:files[name] encoding:NSUTF8StringEncoding] : nil;
             id manifest = parseJSON(files[html ? @"legacy" : @"stores"]);
-            for (NSDictionary *row in EACCommunityRows(readme, manifest, html)) {
+            for (NSDictionary *row in EACCommunityRows(readme, manifest, html, durations)) {
                 if ([known containsObject:row[@"id"]]) continue;
                 [known addObject:row[@"id"]];
                 [extra addObject:row];
@@ -426,9 +432,10 @@ static void refreshCommunity(NSURL *file, NSArray *rows, NSArray *matches, NSArr
             if (![row isKindOfClass:NSDictionary.class] || ![row[@"id"] isKindOfClass:NSString.class]) continue;
             if (![known containsObject:row[@"id"]]) [extra addObject:row];
         }
-        if ([extra isEqual:oldExtras]) return;
-        EACCatalog *fresh = [[EACCatalog alloc] initWithRows:[rows arrayByAddingObjectsFromArray:extra] matches:matches];
-        saveIndex(file, rows, matches, extra);
+        if (!durations.count) [durations addEntriesFromDictionary:oldDurations];
+        if ([extra isEqual:oldExtras] && [durations isEqual:oldDurations]) return;
+        EACCatalog *fresh = [[EACCatalog alloc] initWithRows:[rows arrayByAddingObjectsFromArray:extra] matches:matches durations:durations];
+        saveIndex(file, rows, matches, extra, durations);
         publish(fresh);
     });
 }
@@ -439,15 +446,18 @@ static void loadCatalog(void) {
     if (![cache isKindOfClass:NSDictionary.class]) cache = @{};
     NSArray *rows = asList(cache[@"rows"]), *matches = asList(cache[@"matches"]);
     NSArray *extra = asList(cache[@"extras"]);
+    NSDictionary *durations = [cache[@"durations"] isKindOfClass:NSDictionary.class] ? cache[@"durations"] : @{};
     if (!rows.count) {
         rows = asList(parseJSON([NSData dataWithContentsOfURL:[folder URLByAppendingPathComponent:@"merged.json"]]));
         matches = asList(parseJSON([NSData dataWithContentsOfURL:[folder URLByAppendingPathComponent:@"spotify-matches.json"]]));
     }
-    EACCatalog *local = [[EACCatalog alloc] initWithRows:[rows arrayByAddingObjectsFromArray:extra] matches:matches];
+    EACCatalog *local = [[EACCatalog alloc] initWithRows:[rows arrayByAddingObjectsFromArray:extra] matches:matches durations:durations];
     if (local.count) {
         publish(local);
         double age = NSDate.date.timeIntervalSince1970 - [number(cache, @"updated") doubleValue];
-        if (local.pairCount > 1 && age >= 0 && age < 12*3600) return;
+        // Keep the old snapshot usable offline, but fetch manifest-only rows on upgrade.
+        if ([cache[@"schema"] isEqual:@3] && durations.count && local.pairCount > 1 &&
+            age >= 0 && age < 12*3600) return;
     }
     fetchDocuments(@{
         @"rows":@"Kochan29k/spotify-anticensor-addons/refs/heads/main/data/merged.json",
@@ -455,16 +465,19 @@ static void loadCatalog(void) {
     }, ^(NSDictionary *files) {
         NSArray *newRows = asList(parseJSON(files[@"rows"]));
         NSArray *newMatches = asList(parseJSON(files[@"matches"]));
-        EACCatalog *index = [[EACCatalog alloc] initWithRows:[newRows arrayByAddingObjectsFromArray:extra] matches:newMatches];
+        EACCatalog *index = [[EACCatalog alloc] initWithRows:[newRows arrayByAddingObjectsFromArray:extra] matches:newMatches durations:durations];
         if (newRows.count < 100 || !newMatches.count ||
             index.count < MAX(100UL, local.count * 4 / 5) ||
             index.pairCount < MAX(2UL, local.pairCount * 4 / 5)) {
             dispatch_async(work, ^{ catalogFailed = YES; });
+            // Continue with the cached ID table and its rejection list if
+            // the independent community feed is reachable during an outage.
+            if (local.pairCount > 1) refreshCommunity(file, rows, matches, extra, durations);
             return;
         }
-        saveIndex(file, newRows, newMatches, extra);
+        saveIndex(file, newRows, newMatches, extra, durations);
         publish(index);
-        refreshCommunity(file, newRows, newMatches, extra);
+        refreshCommunity(file, newRows, newMatches, extra, durations);
     });
 }
 
@@ -693,8 +706,8 @@ void EACObserveState(id state) {
     initialize();
     id track = field(state, @"track");
     NSString *key = trackID(track);
-    NSDictionary *info = key ? metadata(track) : nil;
     NSNumber *pos = number(state, @"position"), *duration = number(state, @"duration");
+    NSDictionary *info = key ? metadata(track, duration) : nil;
     double seconds = pos.doubleValue / (duration.doubleValue > 10000 || pos.doubleValue > 10000 ? 1000 : 1);
     NSNumber *speed = number(state, @"playbackSpeed");
     NSNumber *isPlaying = number(state, @"isPlaying");
@@ -755,7 +768,7 @@ void EACQueueChanged(id queue) {
     id item = [list isKindOfClass:NSArray.class] ? [list firstObject] : nil;
     id track = field(item, @"track") ?: item;
     NSString *key = trackID(track);
-    NSDictionary *info = key ? metadata(track) : nil;
+    NSDictionary *info = key ? metadata(track, nil) : nil;
     dispatch_async(work, ^{
         if (revision != atomic_load(&queueRevision)) return;
         upcomingRevision = revision;

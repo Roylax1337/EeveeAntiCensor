@@ -11,7 +11,7 @@
 ## 1. Получение пакета
 
 - **[Releases](https://github.com/Roylax1337/EeveeAntiCensor/releases/tag/v1.0.0-beta.2)** → **Assets** → файл `.deb`.
-- **[Actions](https://github.com/Roylax1337/EeveeAntiCensor/actions/workflows/feather.yml)** → успешная сборка с зелёной отметкой → **Artifacts** → архив `EeveeAntiCensor-1.0.0-beta.2`. После входа в GitHub архив доступен три дня. В приложении «Файлы» ZIP распаковывается нажатием.
+- **[Actions](https://github.com/Roylax1337/EeveeAntiCensor/actions/workflows/feather.yml)** → успешная сборка с зелёной отметкой → **Artifacts** → архив `EeveeAntiCensor-1.0.0-beta.3`. После входа в GitHub архив доступен три дня. В приложении «Файлы» ZIP распаковывается нажатием.
 - **[Сборка на Mac](BUILD.md#на-mac)** из исходников.
 
 Для установки нужен только `.deb`. Файл `.sha256` предназначен для проверки целостности.
@@ -20,7 +20,7 @@
 
 1. Импорт действующего сертификата и профиля подписи в [Feather](https://github.com/claration/feather). Данные подписи остаются на устройстве.
 2. Импорт чистой IPA Spotify 9.2.2, пригодной для повторной подписи. Уже встроенные Eevee, AntiCensor или другие копии тех же библиотек могут вызвать вылет при запуске.
-3. В параметрах подписи Spotify → **Tweaks** → добавление одного файла `EeveeAntiCensor-1.0.0-beta.2.deb`. При обновлении также используется чистая IPA.
+3. В параметрах подписи Spotify → **Tweaks** → добавление одного файла `EeveeAntiCensor-*.deb` выбранной версии. При обновлении также используется чистая IPA.
 4. Настройки подключения твика по таблице ниже, затем **Sign → Install**.
 
 | Параметр | Значение |

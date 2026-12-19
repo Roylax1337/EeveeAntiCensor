@@ -9,7 +9,7 @@ int main(void) {
         assert(mkdtemp(path));
         NSURL *folder = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path] isDirectory:YES];
         NSFileManager *fm = NSFileManager.defaultManager;
-        NSArray *names = @[@"1.mp3", @"2.mp3", @"3.mp3", @"4.mp3", @"catalog-v2.json", @"other.mp3"];
+        NSArray *names = @[@"1.mp3", @"2.mp3", @"600000001000021.mp3", @"4.mp3", @"catalog-v2.json", @"other.mp3"];
         unsigned time = 0;
         for (NSString *name in names) {
             NSDate *stamp = [NSDate dateWithTimeIntervalSince1970:++time];
@@ -20,7 +20,7 @@ int main(void) {
         NSSet *keep = [NSSet setWithObjects:@"1.mp3", @"2.mp3", nil];
         assert(EACMakeRoom(folder, keep, 400, 100));
         NSArray *remaining = [fm contentsOfDirectoryAtPath:folder.path error:NULL];
-        assert(remaining.count == 5 && ![remaining containsObject:@"3.mp3"]);
+        assert(remaining.count == 5 && ![remaining containsObject:@"600000001000021.mp3"]);
         assert(!EACMakeRoom(folder, keep, 400, 500));
         assert(!EACMakeRoom(folder, keep, 200, 1));
         remaining = [fm contentsOfDirectoryAtPath:folder.path error:NULL];
