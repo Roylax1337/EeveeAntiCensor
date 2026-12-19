@@ -867,10 +867,6 @@ static void styleList(UIScrollView *list) {
 @property(nonatomic, strong) EACGlyphStyle *playerStyle;
 @property(nonatomic, strong) EACModeButton *button;
 @property(nonatomic, weak) UIView *artwork;
-@property(nonatomic, weak) UIView *header;
-@property(nonatomic, weak) UIView *infoPanel;
-@property(nonatomic, strong) NSHashTable<UIView *> *covers;
-@property(nonatomic, strong) NSTimer *coverTimer;
 @property(nonatomic, strong) NSTimer *timer;
 @property(nonatomic) BOOL reading;
 @property(nonatomic, copy) NSString *menuID;
@@ -1046,90 +1042,44 @@ static CGFloat distanceToCenter(UIView *art, UIWindow *window) {
     return fabs(CGRectGetMidX(f) - CGRectGetMidX(window.bounds));
 }
 
-// Called by the main run loop only, never by layoutSubviews. A frame in
-// the cover's own coordinates moves with it without constraining Spotify.
-- (void)positionPlayer:(UIWindow *)window {
-    if (!self.button || !window.isKeyWindow || window.windowLevel != UIWindowLevelNormal ||
-        ![window.windowScene.session.role isEqual:UIWindowSceneSessionRoleApplication]) return;
-
-    UIView *current = self.artwork;
-    CGFloat distance = distanceToCenter(current, window);
-    UIView *art = isfinite(distance) ? current : nil;
-    for (UIView *candidate in self.covers.allObjects) {
-        if (candidate == current) continue;
-        CGFloat d = distanceToCenter(candidate, window);
-        if (EACPreferCover(d, distance, art && art == current)) {
-            distance = d;
-            art = candidate;
-        }
+// The status tick owns placement as in beta 6. Do not hook the artwork
+// or modify Spotify's constraints during interactive transitions.
+- (void)showPlayer:(UIView *)header artwork:(UIView *)art {
+    // Use the nearest interactive parent so the badge can be tapped even
+    // when the artwork itself is a non-interactive UIImageView.
+    UIView *host = art ?: header;
+    while (host && !host.userInteractionEnabled) host = host.superview;
+    if (!host || [host isKindOfClass:UIWindow.class]) { [self.button removeFromSuperview]; return; }
+    UIView *anchor = art ?: header;
+    CGRect b = [anchor convertRect:anchor.bounds toView:host];
+    CGFloat preferred = ceil(self.button.caption.intrinsicContentSize.width) +
+                        (self.button.fallback.hidden ? 65 : 87);
+    CGFloat width = MAX(96, preferred);
+    width = MIN(width, CGRectGetWidth(host.bounds)-32);
+    if (art) width = MIN(width, CGRectGetWidth(b)-24);
+    CGRect f = CGRectMake(CGRectGetMaxX(b)-width-12, CGRectGetMaxY(b)-50, width, 44);
+    if (!art) {
+        // Canvas / video mode: below the header, clear of the more button.
+        while (host && host.bounds.size.height < 160) host = host.superview;
+        if (!host || [host isKindOfClass:UIWindow.class]) { [self.button removeFromSuperview]; return; }
+        b = [header convertRect:header.bounds toView:host];
+        width = MIN(MAX(96, preferred), CGRectGetWidth(host.bounds)-32);
+        f = CGRectMake(CGRectGetMinX(host.bounds)+16, CGRectGetMaxY(b)+4, width, 44);
     }
-
-    UIView *header = self.header;
-    // A transient zero/compact layout must not move the control to the header.
-    if (!art && current.window == window && current.bounds.size.width <= 160 &&
-        playerCover(current) && shown(current)) return;
-    if (!art && (header.window != window || !shown(header))) {
-        self.artwork = nil;
+    if (width < 96 || !CGRectContainsRect(host.bounds, f)) {
         [self.button removeFromSuperview];
         return;
     }
-    UIView *anchor = art ?: header;
-    UIView *host = anchor;
-    while (host && (!host.userInteractionEnabled || (!art && host.bounds.size.height < 160)))
-        host = host.superview;
-    if (!host || [host isKindOfClass:UIWindow.class]) return;
-    CGRect b = [anchor convertRect:anchor.bounds toView:host];
-    CGFloat preferred = MAX(96, ceil(self.button.caption.intrinsicContentSize.width) +
-                            (self.button.fallback.hidden ? 65 : 87));
-    CGFloat width = MIN(preferred, CGRectGetWidth(host.bounds)-32);
-    if (art) width = MIN(width, CGRectGetWidth(b)-24);
-    CGRect f = art ? CGRectMake(CGRectGetMaxX(b)-width-12, CGRectGetMaxY(b)-50, width, 44) :
-                     CGRectMake(CGRectGetMinX(host.bounds)+16, CGRectGetMaxY(b)+4, width, 44);
-    if (width < 96 || !CGRectContainsRect(host.bounds, f)) return;
-    self.artwork = art;
-    if (self.button.superview == host && CGRectEqualToRect(self.button.frame, CGRectIntegral(f))) return;
-    [UIView performWithoutAnimation:^{
-        self.button.autoresizingMask = art ? UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin
-                                           : UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleBottomMargin;
-        place(self.button, host, f);
-    }];
-}
-
-// Preloaded neighbors may enter the window before Spotify positions them.
-// Coalesce an attachment burst into a bounded number of lightweight checks.
-// No cell queries or whole-window scans here. The regular status tick covers
-// existing views, Canvas and Spotify versions without the artwork callback.
-- (void)artworkMoved:(UIView *)view {
-    if (!self.covers) self.covers = [NSHashTable weakObjectsHashTable];
-    if (view.window) {
-        if (!playerCover(view)) return;
-        [self.covers addObject:view];
-    } else {
-        if (![self.covers containsObject:view] && view != self.artwork) return;
-        [self.covers removeObject:view];
-    }
-    if (self.coverTimer || !self.timer) return;
-    __block unsigned remaining = 7;
-    self.coverTimer = [NSTimer timerWithTimeInterval:.06 repeats:YES block:^(NSTimer *timer) {
-        UIWindow *window = self.button.window ?: self.header.window;
-        if (!window.isKeyWindow) {
-            for (UIView *v in self.covers.allObjects) {
-                if (v.window.isKeyWindow && playerCover(v)) { window = v.window; break; }
-            }
-        }
-        [self positionPlayer:window];
-        if (--remaining == 0) {
-            [timer invalidate];
-            self.coverTimer = nil;
-        }
-    }];
-    self.coverTimer.fireDate = [NSDate dateWithTimeIntervalSinceNow:.01];
-    [NSRunLoop.mainRunLoop addTimer:self.coverTimer forMode:NSRunLoopCommonModes];
+    place(self.button, host, f);
+    if (host.subviews.lastObject != self.button) [host bringSubviewToFront:self.button];
 }
 
 - (void)render:(EACStatus)status window:(UIWindow *)window track:(NSString *)key excluded:(BOOL)excluded available:(BOOL)available {
     [self paint:status track:key excluded:excluded];
     UIView *bar = nil, *header = nil, *info = nil;
+    UIView *current = self.artwork;
+    CGFloat distance = distanceToCenter(current, window);
+    UIView *art = isfinite(distance) ? current : nil;
     NSMutableArray<UIScrollView *> *lists = [NSMutableArray array];
     NSMutableArray<UIView *> *nodes = [NSMutableArray arrayWithObject:window];
     // Spotify reuses UIKit views for multiple pages. Only consider visible
@@ -1172,8 +1122,11 @@ static CGFloat distanceToCenter(UIView *art, UIWindow *window) {
             else if (named(controller, "NowPlaying_") && named(controller, "HeaderElementsUnit")) header = v;
         }
         if (playerCover(v)) {
-            if (!self.covers) self.covers = [NSHashTable weakObjectsHashTable];
-            [self.covers addObject:v];
+            CGFloat d = distanceToCenter(v, window);
+            if (EACPreferCover(d, distance, art && art == current)) {
+                distance = d;
+                art = v;
+            }
             continue;
         }
         if ([v isKindOfClass:UITableView.class] || [v isKindOfClass:UICollectionView.class]) {
@@ -1184,11 +1137,9 @@ static CGFloat distanceToCenter(UIView *art, UIWindow *window) {
         [nodes addObjectsFromArray:v.subviews];
     }
     [self showMini:available ? bar : nil];
-    if (info) self.infoPanel = info;
-    else if (self.infoPanel.window == window && shown(self.infoPanel)) info = self.infoPanel;
     [self showAvailability:available inInfo:info];
-    if (header) self.header = header;
-    [self positionPlayer:window];
+    self.artwork = art;
+    [self showPlayer:header artwork:art];
     if (indexForUI) {
         for (UIScrollView *list in lists) {
             if (list == bar || (bar && [list isDescendantOfView:bar]) || skipRow(list)) continue;
@@ -1229,25 +1180,16 @@ static CGFloat distanceToCenter(UIView *art, UIWindow *window) {
 }
 
 - (void)stop {
-    [self.coverTimer invalidate];
-    self.coverTimer = nil;
     [self.timer invalidate];
     self.timer = nil;
 }
 @end
-
-static EACOverlay *playerUI;
-
-void EACArtworkMoved(id view) {
-    if (NSThread.isMainThread && [view isKindOfClass:UIView.class]) [playerUI artworkMoved:view];
-}
 
 void EACStartUI(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         dispatch_async(dispatch_get_main_queue(), ^{
             EACOverlay *ui = [EACOverlay new];
-            playerUI = ui;
             NSNotificationCenter *events = NSNotificationCenter.defaultCenter;
             [events addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(__unused NSNotification *note) { [ui start]; }];

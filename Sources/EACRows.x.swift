@@ -43,21 +43,3 @@ class EACTableRow: ClassHook<UITableViewCell> {
         EACRowLayout(target)
     }
 }
-
-// Only report attachment. Eevee and Spotify already drive layout of the
-// artwork and carousel. Never reparent controls inside their layout passes.
-struct EACArtworkGroup: HookGroup {}
-
-class EACArtworkHook: ClassHook<UIView> {
-    typealias Group = EACArtworkGroup
-    static let targetName = "_TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView"
-
-    func didMoveToWindow() {
-        orig.didMoveToWindow()
-        EACArtworkMoved(target)
-    }
-}
-
-func activateEACPlayer() {
-    if NSClassFromString(EACArtworkHook.targetName) != nil { EACArtworkGroup().activate() }
-}

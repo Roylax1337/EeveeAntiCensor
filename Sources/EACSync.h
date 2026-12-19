@@ -9,6 +9,7 @@ typedef struct {
     const int16_t *pcm;
     const uint32_t *marks; // optional, one per complete EACStride frames
     int64_t length, cursor;
+    int64_t candidate; // next source position for a provisional match (hits 1–3)
     unsigned rate, sweep, hits; // four verified windows lock until the host resets the cursor
     float gain;
     bool warmStart;

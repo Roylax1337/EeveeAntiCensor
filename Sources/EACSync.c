@@ -198,11 +198,12 @@ bool EACReplace(EACSync *s, float *left, float *right, unsigned n) {
         s->cursor += n;
         return copyLocked(s, from, left, right, n);
     }
-    if (s->cursor > s->length &&
-        (!s->marks || s->hits || s->cursor - s->length > 8 * s->rate)) return false;
-    int64_t at = s->cursor;
+    if (!s->hits && s->cursor > s->length &&
+        (!s->marks || s->cursor - s->length > 8 * s->rate)) return false;
+    // Keep the host estimate advancing independently. One matching drum hit
+    // must not move the search center for the rest of the track.
+    int64_t at = s->hits ? s->candidate : s->cursor;
     bool fast = s->warmStart && n >= 256 && at < s->rate / 2 && !s->hits;
-    s->warmStart = false;
     s->cursor += n;
     float input[Points], energy = 0, gain = 0;
     unsigned indices[Points];
@@ -219,6 +220,7 @@ bool EACReplace(EACSync *s, float *left, float *right, unsigned n) {
     }
     if (!s->hits) {
         if (energy < 1e-5f) return false;
+        s->warmStart = false;
         // Search alternating bands around the advancing player clock, spreading
         // the work over callbacks. Reject ambiguous peaks for fast start.
         int offset = (int)(s->sweep + 1) / 2 * (s->sweep % 2 ? 1 : -1);
@@ -227,7 +229,14 @@ bool EACReplace(EACSync *s, float *left, float *right, unsigned n) {
         if (fast && start < 0) start = 0;
         float best = 0, runner = 0;
         int64_t found = at;
-        for (int64_t j = start; j < start + Band; ++j) {
+        // While scanning distant bands, keep checking the player clock.
+        // Otherwise a clean intro after a mismatch can wait a full sweep.
+        if (offset && at <= s->length - n) {
+            float direct = score(s, at, indices, input, energy, &gain);
+            if (direct >= .98f && gain > .05f && gain < 4.f) best = direct;
+        }
+        int64_t end = best > 0 ? start : start + Band;
+        for (int64_t j = start; j < end; ++j) {
             if (j < 0 || j > s->length - n) continue;
             float v = score(s, j, indices, input, energy, &gain);
             if (v > best) { runner = best; best = v; found = j; }
@@ -241,16 +250,17 @@ bool EACReplace(EACSync *s, float *left, float *right, unsigned n) {
         fast = fast && best > .98f && best - runner > .003f;
         at = found;
     }
-    if (at > s->length - n) { s->hits = 0; return false; }
+    if (at < 0 || at > s->length - n) { s->hits = 0; return false; }
     float confidence = score(s, at, indices, input, energy, &gain);
     if (confidence >= .91f && gain > .05f && gain < 4.f) {
         fast = fast && gain <= 1 && alignedStart(s->pcm + 2 * at, left, right, n, gain);
-        s->cursor = at + n;
-        s->sweep = 0;
+        s->candidate = at + n;
         gain = fminf(1, gain);
         s->gain = s->hits ? s->gain + (gain - s->gain) / (s->hits + 1) : gain;
         s->hits = fast ? 4 : s->hits + 1;
         if (s->hits < 4) return false;
+        s->cursor = s->candidate;
+        s->sweep = 0;
         return copyLocked(s, at, left, right, n);
     }
     s->hits = 0;

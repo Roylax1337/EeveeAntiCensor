@@ -17,6 +17,12 @@ xcrun --sdk iphoneos metal -v >/dev/null 2>&1 || {
 }
 mkdir "$out"
 out=$(cd "$out" && pwd)
+# Gate packaging on the same sync and player regressions as local testing.
+host_cc=(xcrun --sdk macosx clang -std=c11 -O2 -Wall -Wextra -Werror -I "$project/Sources")
+"${host_cc[@]}" "$project/Sources/EACSync.c" "$project/tests/sync.c" -lm -o "$out/check-sync"
+"$out/check-sync"
+"${host_cc[@]}" "$project/tests/player.c" -lm -o "$out/check-player"
+"$out/check-player"
 export THEOS="$out/theos" THEOS_PACKAGE_SCHEME=rootless SRC_DIR="$out/swift-protobuf"
 revision=85d61ac2efffbdc5e0c5298e692fca74ef797f63
 curl -fsSL --retry 2 "https://codeload.github.com/SideloadLabs/EeveeSpotifyReincarnated/tar.gz/$revision" -o "$out/source.tar.gz"

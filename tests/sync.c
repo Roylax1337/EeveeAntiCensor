@@ -7,12 +7,86 @@
 enum { N = 480, Frames = 48000 * 20 };
 static int16_t pcm[Frames * 2];
 static uint32_t marks[Frames / EACStride];
-static float left[N], right[N];
+static float left[4096], right[4096];
 
-static void fill(unsigned at) {
-    for (int i = 0; i < N; ++i) {
+static void fillBuffer(unsigned at, unsigned n) {
+    for (unsigned i = 0; i < n; ++i) {
         left[i] = pcm[2 * (at + i)] / 65536.f;
         right[i] = pcm[2 * (at + i) + 1] / 65536.f;
+    }
+}
+
+static void fill(unsigned at) {
+    fillBuffer(at, N);
+}
+
+// Isolated matching sounds from later in the recording must not add up
+// to a permanent clock jump. The actual matching stream starts at block 4.
+static void checkFalseStarts(void) {
+    const unsigned sizes[] = {128, 256, 480, 1024, 4096};
+    EACIndex(pcm, Frames, marks);
+    for (unsigned rate = 44100; rate <= 48000; rate += 3900) {
+        for (unsigned i = 0; i < sizeof sizes / sizeof *sizes; ++i) {
+            unsigned n = sizes[i];
+            EACSync state = {.pcm=pcm, .marks=marks, .length=Frames, .rate=rate};
+            for (unsigned k = 0; k < 4; ++k) {
+                if (k % 2 == 0) fillBuffer((k ? 12 : 6)*rate + k*n, n);
+                else {
+                    memset(left, 0, n*sizeof(float));
+                    memset(right, 0, n*sizeof(float));
+                }
+                assert(!EACReplace(&state, left, right, n));
+                if (!k) assert(state.hits == 1);
+                assert(state.cursor == (int64_t)(k+1)*n);
+            }
+            for (unsigned k = 4; k < 8; ++k) {
+                fillBuffer(k*n, n);
+                bool ok = EACReplace(&state, left, right, n);
+                if (k == 7 && !ok)
+                    fprintf(stderr, "Missed real start at %u Hz, %u frames, clock error %.3f s\n",
+                        rate, n, (state.cursor - (int64_t)(8*n)) / (double)rate);
+                assert(ok == (k == 7));
+            }
+            assert(state.cursor == 8*n && state.hits == 4);
+        }
+    }
+}
+
+static void checkIntro(void) {
+    for (unsigned rate = 44100; rate <= 48000; rate += 3900) {
+        // A silent output callback before a cached intro is not evidence.
+        // Keep the fast stereo check for the first audible buffer.
+        EACSync state = {.pcm=pcm, .length=Frames, .rate=rate, .warmStart=true};
+        memset(left, 0, sizeof left);
+        memset(right, 0, sizeof right);
+        assert(!EACReplace(&state, left, right, N));
+        fill(N);
+        assert(EACReplace(&state, left, right, N));
+        assert(state.hits == 4 && state.cursor == 2*N);
+
+        // Mid-sweep the true stream can resume on the player clock. Even
+        // without the seek index it must be confirmed in four buffers.
+        for (unsigned sweep = 1; sweep < 49; ++sweep) {
+            state = (EACSync){.pcm=pcm, .length=Frames, .rate=rate, .sweep=sweep};
+            for (int k = 0; k < 4; ++k) {
+                fill(k*N);
+                left[0] += .001f;
+                float input = left[0];
+                assert(EACReplace(&state, left, right, N) == (k == 3));
+                if (k < 3) assert(left[0] == input);
+            }
+            assert(state.cursor == 4*N);
+        }
+
+        // Reject one false offset and recover on the next clean block.
+        state = (EACSync){.pcm=pcm, .length=Frames, .rate=rate, .marks=marks};
+        fill(rate*5);
+        assert(!EACReplace(&state, left, right, N) && state.hits == 1);
+        for (unsigned k = 1; k < 6; ++k) {
+            fill(k*N);
+            assert(EACReplace(&state, left, right, N) == (k == 5));
+        }
+        assert(state.cursor == 6*N);
     }
 }
 
@@ -54,6 +128,8 @@ int main(void) {
         seed = 1664525u * seed + 1013904223u;
         pcm[i] = (int16_t)(seed >> 16);
     }
+    checkFalseStarts();
+    checkIntro();
     checkSeeks();
     for (int delay = -24000; delay <= 24000; delay += 1000) {
         EACSync s = {.pcm=pcm, .length=Frames, .cursor=25000+delay+(delay%2000 != 0), .rate=48000};
@@ -127,5 +203,5 @@ int main(void) {
     s = (EACSync){.pcm=pcm, .length=Frames, .rate=48000, .warmStart=true};
     fill(0);
     assert(!EACReplace(&s, left, right, N));
-    puts("256 seek cases, 49 local offsets, warm starts, ambiguity, silence and end checks passed");
+    puts("False starts, 96 interrupted sweeps, 256 seek cases, 49 local offsets, warm starts, ambiguity, silence and end checks passed");
 }

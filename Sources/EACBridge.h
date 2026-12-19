@@ -24,7 +24,6 @@ typedef void (^EACCatalogCompletion)(EACCatalogResult result);
 void EACRefreshCatalog(EACCatalogCompletion _Nonnull completion);
 void EACReadStatus(void (^ _Nonnull completion)(EACStatus status));
 void EACStartUI(void);
-void EACArtworkMoved(id _Nonnull view);
 void EACRowLayout(id _Nonnull row);
 void EACRowWillReuse(id _Nonnull row);
 _Bool EACReplacementEnabled(void);

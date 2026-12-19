@@ -57,7 +57,7 @@ def stage(root):
     replace(startup, "import EeveeSpotifyC", "import EeveeSpotifyC\nimport EACBridge")
     shutil.copyfile(ROOT / "Sources/EACRows.x.swift", startup.with_name("EACRows.x.swift"))
     replace(startup, "        activateLiquidGlass()",
-            "        activateLiquidGlass()\n        EACRowsGroup().activate()\n        EACStartUI()\n        activateEACPlayer()")
+            "        activateLiquidGlass()\n        EACRowsGroup().activate()\n        EACStartUI()")
     settings = root / "Sources/EeveeSpotify/Settings/Views"
     for name in ("EACStatusView.swift", "EACUpdates.swift"):
         shutil.copyfile(ROOT / "Sources" / name, settings / name)
