@@ -2,7 +2,15 @@
 
 # Сборка EeveeAntiCensor
 
-Готовый пакет `EeveeAntiCensor-1.0.0-beta.3.deb` включает Eevee и зависимости. Промежуточный `EeveeAntiCensor-native.deb` для установки не подходит.
+Готовый пакет `EeveeAntiCensor-1.0.0-beta.4.deb` включает Eevee и зависимости. Промежуточный `EeveeAntiCensor-native.deb` для установки не подходит.
+
+Номер версии для настроек, пакета и архива Actions берётся из файла VERSION. Для проверки выбора релиза на Mac или Linux со Swift доступны команды ниже.
+
+~~~sh
+mkdir -p .build
+swiftc Sources/EACUpdates.swift tests/updates.swift -o .build/updates-test
+.build/updates-test
+~~~
 
 ## Варианты IPA
 
@@ -49,7 +57,7 @@ ls -lh "$out/verified/"
 Проверка контрольной суммы выполняется в папке с обоими файлами. При локальной сборке она находится в `$out/verified`.
 
 ```sh
-shasum -a 256 -c EeveeAntiCensor-1.0.0-beta.3.deb.sha256
+shasum -a 256 -c EeveeAntiCensor-1.0.0-beta.4.deb.sha256
 ```
 
 Результат `OK` подтверждает целостность пакета перед [установкой на iPhone](INSTALL.md). IPA и ключи подписи остаются у владельца устройства.

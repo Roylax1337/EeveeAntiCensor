@@ -35,13 +35,15 @@ jobs:
           brew install make dpkg ldid
           echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
       - name: Compile and verify arm64 package
-        run: bash scripts/macos_package.sh "$RUNNER_TEMP/eac-build"
+        run: |
+          bash scripts/macos_package.sh "$RUNNER_TEMP/eac-build"
+          echo "EAC_VERSION=$(cat VERSION)" >> "$GITHUB_ENV"
       - name: Upload verified package and checksum
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: EeveeAntiCensor-1.0.0-beta.3
+          name: EeveeAntiCensor-${{ env.EAC_VERSION }}
           if-no-files-found: error
           retention-days: 3
           path: |
-            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-1.0.0-beta.3.deb
-            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-1.0.0-beta.3.deb.sha256
+            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-${{ env.EAC_VERSION }}.deb
+            ${{ runner.temp }}/eac-build/verified/EeveeAntiCensor-${{ env.EAC_VERSION }}.deb.sha256

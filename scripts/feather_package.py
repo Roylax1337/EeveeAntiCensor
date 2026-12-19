@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 from verify_package import require
+from prepare_eevee import version
 
 # These are the arm64 Orion 1.0.2 files used by Cyan in upstream IPA builds.
 ORION = ("https://raw.githubusercontent.com/asdfzxcvbn/pyzule-rw/"
@@ -67,7 +68,7 @@ def stage(build, tree):
     revision = os.environ.get("GITHUB_SHA", "main")
     source = "https://github.com/Roylax1337/EeveeAntiCensor/tree/" + revision
     (notices / "Sources.txt").write_text(
-        f"EeveeAntiCensor 1.0.0-beta.3, built {datetime.now(timezone.utc).date()} UTC\n"
+        f"EeveeAntiCensor {version()}, built {datetime.now(timezone.utc).date()} UTC\n"
         "Modified EeveeSpotify 7.5.1 (GNU GPL v3, see Eevee.txt): "
         "AntiCensor audio processing, queue observer, player UI and settings.\n"
         f"Changes and build scripts: {source}\n"
@@ -75,9 +76,9 @@ def stage(build, tree):
     )
 
     (tree / "DEBIAN").mkdir()
-    (tree / "DEBIAN/control").write_text("""Package: com.roylax1337.eeveeanticensor
+    (tree / "DEBIAN/control").write_text(f"""Package: com.roylax1337.eeveeanticensor
 Name: EeveeAntiCensor
-Version: 1.0.0~beta.3
+Version: {version().replace("-", "~")}
 Architecture: iphoneos-arm64
 Maintainer: Roylax1337
 Description: Eevee 7.5.1 with AntiCensor and sideload dependencies
@@ -133,7 +134,7 @@ def verify_macho(tree):
 
 
 def package(build):
-    target = build / "verified/EeveeAntiCensor-1.0.0-beta.3.deb"
+    target = build / f"verified/EeveeAntiCensor-{version()}.deb"
     with tempfile.TemporaryDirectory() as temp:
         tree = Path(temp) / "payload"
         stage(build, tree)

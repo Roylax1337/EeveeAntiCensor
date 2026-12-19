@@ -5,6 +5,12 @@ import SwiftUI
 struct EACStatusView: View {
     @State private var status = EACStatus(catalogCount: 0, phase: EACWaiting)
     @State private var reading = false
+    private static let version = "@EAC_VERSION@"
+    @State private var checkingCatalog = false
+    @State private var catalogMessage = "Автопроверка при запуске · 12 ч"
+    @State private var checkingRelease = false
+    @State private var releaseMessage = "Релизы GitHub, включая беты"
+    @State private var available: EACRelease?
     private let updates = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
 
     private var display: (label: String, icon: String, color: Color) {
@@ -46,6 +52,41 @@ struct EACStatusView: View {
         EACReadStatus { snapshot in
             status = snapshot
             reading = false
+        }
+    }
+
+    private func checkCatalog() {
+        guard !checkingCatalog else { return }
+        checkingCatalog = true
+        EACRefreshCatalog { result in
+            checkingCatalog = false
+            switch result {
+            case EACCatalogChecked:
+                catalogMessage = "Проверено в " + DateFormatter.localizedString(
+                    from: Date(), dateStyle: .none, timeStyle: .short)
+            case EACCatalogPartial:
+                catalogMessage = "Обновлено частично. Повторить"
+            default:
+                catalogMessage = "Не удалось обновить. Повторить"
+            }
+            refresh()
+        }
+    }
+
+    private func checkRelease() {
+        guard !checkingRelease else { return }
+        checkingRelease = true
+        available = nil
+        EACRelease.check(installed: Self.version) { result in
+            checkingRelease = false
+            switch result {
+            case .available(let release):
+                available = release
+                releaseMessage = "Доступна версия \(release.version)"
+            case .current: releaseMessage = "Более новых релизов нет"
+            case .limited: releaseMessage = "Лимит GitHub. Повторить позже"
+            case .unavailable: releaseMessage = "Не удалось проверить. Повторить"
+            }
         }
     }
 
@@ -91,12 +132,37 @@ struct EACStatusView: View {
                     }
                     .accessibilityHint("Открыть базу треков на GitHub")
                 }
+                Button(action: checkCatalog) {
+                    SettingsLabel(title: "Обновить каталог",
+                                  subtitle: checkingCatalog ? "Загрузка источников…" : catalogMessage,
+                                  icon: "arrow.triangle.2.circlepath", color: .blue)
+                }
+                .disabled(checkingCatalog || status.phase == EACConflict)
             }
 
             Section(header: Text("О проекте")) {
-                if let repository = URL(string: "https://github.com/Roylax1337/EeveeAntiCensor") {
+                Button(action: checkRelease) {
+                    SettingsLabel(title: "Проверить обновления",
+                                  subtitle: checkingRelease ? "Проверка GitHub…" : releaseMessage,
+                                  icon: "arrow.down.circle.fill", color: EeveeTheme.accent)
+                }
+                .disabled(checkingRelease)
+                if let release = available, let url = release.url {
+                    Link(destination: url) {
+                        SettingsLabel(title: "Открыть релиз \(release.version)",
+                                      icon: "tag.fill", color: .orange, chevron: true)
+                    }
+                }
+                if let telegram = URL(string: "https://t.me/EeveeAntiCensor") {
+                    Link(destination: telegram) {
+                        SettingsLabel(title: "Telegram", subtitle: "Сборки и новости",
+                                      icon: "paperplane.fill", color: .blue, chevron: true)
+                    }
+                    .accessibilityHint("Открыть канал EeveeAntiCensor")
+                }
+                if let repository = URL(string: EACRelease.repository) {
                     Link(destination: repository) {
-                        SettingsLabel(title: "EeveeAntiCensor на GitHub", subtitle: "Версия 1.0.0-beta.3",
+                        SettingsLabel(title: "EeveeAntiCensor на GitHub", subtitle: "Версия \(Self.version)",
                                       icon: "arrow.up.right.square",
                                       color: EeveeTheme.accent, chevron: true)
                     }

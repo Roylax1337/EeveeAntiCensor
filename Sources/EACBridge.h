@@ -17,6 +17,11 @@ typedef struct {
     EACPhase phase;
 } EACStatus;
 
+typedef enum {
+    EACCatalogChecked, EACCatalogPartial, EACCatalogUnavailable
+} EACCatalogResult;
+typedef void (^EACCatalogCompletion)(EACCatalogResult result);
+void EACRefreshCatalog(EACCatalogCompletion _Nonnull completion);
 void EACReadStatus(void (^ _Nonnull completion)(EACStatus status));
 void EACStartUI(void);
 void EACRowLayout(id _Nonnull row);

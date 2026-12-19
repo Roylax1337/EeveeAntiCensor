@@ -32,6 +32,12 @@ import Foundation
 import EeveeSpotifyC
 import EACBridge
 func checkObserver(_ state: AnyObject, _ queue: AnyObject) {
+    EACRefreshCatalog { result in
+        switch result {
+        case EACCatalogChecked, EACCatalogPartial, EACCatalogUnavailable: break
+        default: break
+        }
+    }
     EACReadExclusions { (rows: [[String: String]]) in
         EACRemoveExclusions(rows.compactMap { $0["id"] })
     }
@@ -59,6 +65,7 @@ swiftc "${flags[@]}" -typecheck -I "$c/EACBridge" -I "$c/include" \
     "$out/Observer.swift" "$src/Karaoke/KaraokePlaybackTracker.swift" \
     "$src/Lyrics/Models/Headers/SPTPlayerTrack.swift" "$src/Shared/Models/Headers/SPTURL.swift"
 view="$src/Settings/Views/EACStatusView.swift"
+updates="$src/Settings/Views/EACUpdates.swift"
 grep -q 'EACStatusView()' "$src/Settings/Views/EeveeSettingsView.swift"
 # Exercise the same Eevee controls as the settings page, without loading
 # the app's preferences or the rest of the navigation stack.
@@ -74,10 +81,11 @@ sed -n '/^struct EeveeSettingsStyle:/,/^struct SettingsHero:/ { /^struct Setting
     "$src/Settings/Shared/Design/EeveeStyle.swift" >> "$out/Style.swift"
 sed -n '/^struct SettingsLink</,/^}/p' "$src/Settings/Shared/Design/EeveeStyle.swift" >> "$out/Style.swift"
 if [[ $(uname -s) == Darwin ]]; then
-    swiftc "${flags[@]}" -typecheck -I "$c/EACBridge" "$view" "$out/Style.swift"
+    swiftc "${flags[@]}" -typecheck -I "$c/EACBridge" "$updates" "$view" "$out/Style.swift"
     echo "SwiftUI status view type check passed"
 else
     # The Linux toolchain cannot import the iOS 16.5 SwiftUI os_log overlay.
+    swiftc "${flags[@]}" -typecheck "$updates"
     swiftc -frontend -parse "${flags[@]}" "$view"
     echo "SwiftUI status view parsed (type checking requires Xcode)"
 fi

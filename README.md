@@ -4,7 +4,7 @@
 
 **Бесшовная подмена треков на версии без цензуры в штатном плеере Spotify**
 
-[Релиз 1.0.0-beta.2](https://github.com/Roylax1337/EeveeAntiCensor/releases/tag/v1.0.0-beta.2) · [Сборки 1.0.0-beta.3](https://github.com/Roylax1337/EeveeAntiCensor/actions/workflows/feather.yml) · iOS 16.1+ · Spotify 9.2.2 · Eevee 7.5.1
+[Релиз 1.0.0-beta.2](https://github.com/Roylax1337/EeveeAntiCensor/releases/tag/v1.0.0-beta.2) · [Сборки 1.0.0-beta.4](https://github.com/Roylax1337/EeveeAntiCensor/actions/workflows/feather.yml) · iOS 16.1+ · Spotify 9.2.2 · Eevee 7.5.1
 
 [Скачать .deb](https://github.com/Roylax1337/EeveeAntiCensor/releases/tag/v1.0.0-beta.2) · [Установка](#установка) · [Скриншоты](#скриншоты) · [Видео](#видео) · [Сборка](docs/BUILD.md) · [Ошибки](https://github.com/Roylax1337/EeveeAntiCensor/issues/new?template=beta.md)
 
@@ -66,7 +66,15 @@ AntiCensor находит трек в [каталоге сообщества](ht
 
 В **Eevee → AntiCensor → Исключения** трек убирается из списка свайпом влево. Для нескольких треков — **Изменить → выбор треков или «Выделить все» → Удалить из исключений**.
 
-Состояние и размер базы доступны в **Настройки Spotify → Eevee → AntiCensor**. Каталог обновляется независимо от твика при запуске, если прошло 12 часов с последнего обновления.
+### Обновления
+
+В **Настройки Spotify → Eevee → AntiCensor** с беты 4 доступны три действия.
+
+- **Обновить каталог** сразу сверяет списки Add-ons, FckCensorData и FkCensorData. Автоматическая проверка проходит при запуске Spotify, если с последнего полного обновления прошло 12 часов. При частичном обновлении сохраняются предыдущие данные недоступных источников.
+- **Проверить обновления** сравнивает установленную версию твика с опубликованными релизами GitHub, включая беты. Если есть новая версия, появляется ссылка на релиз. Установка выполняется вручную.
+- **Telegram** открывает [канал со сборками и новостями](https://t.me/EeveeAntiCensor).
+
+Сборки из Actions и Telegram попадают в проверку версии только после публикации в GitHub Releases.
 
 ## Скриншоты
 

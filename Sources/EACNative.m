@@ -250,8 +250,11 @@ static NSURL *source(NSString *key) {
     return [folder URLByAppendingPathComponent:[key stringByAppendingPathExtension:@"mp3"]];
 }
 
+static dispatch_queue_t indexing;
 static void request(NSURL *url, NSUInteger limit, dispatch_queue_t queue, void (^done)(NSURL *, BOOL)) {
-    NSURLSessionDownloadTask *task = [session downloadTaskWithURL:url completionHandler:
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    if (queue == indexing) request.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    NSURLSessionDownloadTask *task = [session downloadTaskWithRequest:request completionHandler:
         ^(NSURL *tmp, NSURLResponse *response, NSError *error) {
         NSNumber *size = nil;
         [tmp getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
@@ -358,7 +361,6 @@ static NSArray *asList(id value) {
 
 // Reading manifests, indexing thousands of titles and refreshing the disk
 // snapshot must not hold up an ID change, pause or preloaded handoff.
-static dispatch_queue_t indexing;
 static void fetchDocuments(NSDictionary<NSString *, NSString *> *paths,
                            void (^complete)(NSDictionary<NSString *, NSData *> *)) {
     dispatch_group_t group = dispatch_group_create();
@@ -391,6 +393,7 @@ static void publish(EACCatalog *index) {
     [index restoreRowNames:parseJSON([NSData dataWithContentsOfURL:rowNamesFile()])];
     dispatch_async(work, ^{
         catalog = index;
+        catalogFailed = NO;
         dispatch_async(dispatch_get_main_queue(), ^{ EACDisplayCatalog(index); });
         updateLinks();
         if (playing && !EACReady()) prepare(current);
@@ -398,14 +401,32 @@ static void publish(EACCatalog *index) {
     });
 }
 
-static void saveIndex(NSURL *file, NSArray *rows, NSArray *matches, NSArray *extras, NSDictionary *durations) {
-    NSDictionary *snapshot = @{@"rows":rows, @"matches":matches, @"extras":extras,
-                               @"durations":durations, @"schema":@3, @"updated":@(NSDate.date.timeIntervalSince1970)};
-    NSData *data = [NSJSONSerialization dataWithJSONObject:snapshot options:0 error:nil];
-    [data writeToURL:file atomically:YES];
+// Only the indexing queue touches this list. Manual requests join an
+// in-flight launch refresh instead of racing it for the same cache file.
+static NSMutableArray<EACCatalogCompletion> *catalogWaiters;
+
+static void finishCatalog(EACCatalogResult result) {
+    NSArray *callbacks = catalogWaiters;
+    catalogWaiters = nil;
+    if (!callbacks.count) return;
+    dispatch_async(work, ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            for (EACCatalogCompletion callback in callbacks) callback(result);
+        });
+    });
 }
 
-static void refreshCommunity(NSURL *file, NSArray *rows, NSArray *matches, NSArray *oldExtras, NSDictionary *oldDurations) {
+static BOOL saveIndex(NSURL *file, NSArray *rows, NSArray *matches, NSArray *extras,
+                      NSDictionary *durations, BOOL complete) {
+    NSDictionary *snapshot = @{@"rows":rows, @"matches":matches, @"extras":extras,
+                               @"durations":durations, @"schema":@3,
+                               @"updated":@(complete ? NSDate.date.timeIntervalSince1970 : 0)};
+    NSData *data = [NSJSONSerialization dataWithJSONObject:snapshot options:0 error:nil];
+    return [data writeToURL:file atomically:YES];
+}
+
+static void refreshCommunity(NSURL *file, NSArray *rows, NSArray *matches, NSArray *oldExtras,
+                             NSDictionary *oldDurations, BOOL primaryOK) {
     fetchDocuments(@{
         @"html":@"Hazzz895/FckCensorData/refs/heads/main/README.md",
         @"legacy":@"Hazzz895/FckCensorData/refs/heads/main/list_v2.json",
@@ -413,6 +434,8 @@ static void refreshCommunity(NSURL *file, NSArray *rows, NSArray *matches, NSArr
         @"stores":@"fcensor-data/FkCensorData/refs/heads/main/list_v2.json"
     }, ^(NSDictionary *files) {
         NSMutableDictionary *durations = [NSMutableDictionary dictionary];
+        BOOL complete = primaryOK;
+        BOOL anySource = primaryOK;
         NSMutableSet *known = [NSMutableSet set];
         NSMutableArray *extra = [NSMutableArray array];
         for (id row in rows)
@@ -421,26 +444,41 @@ static void refreshCommunity(NSURL *file, NSArray *rows, NSArray *matches, NSArr
             BOOL html = [name isEqual:@"html"];
             NSString *readme = files[name] ? [[NSString alloc] initWithData:files[name] encoding:NSUTF8StringEncoding] : nil;
             id manifest = parseJSON(files[html ? @"legacy" : @"stores"]);
-            for (NSDictionary *row in EACCommunityRows(readme, manifest, html, durations)) {
+            NSArray *feed = EACCommunityRows(readme, manifest, html, durations);
+            if (!readme.length || !feed.count) complete = NO;
+            if (feed.count) anySource = YES;
+            for (NSDictionary *row in feed) {
                 if ([known containsObject:row[@"id"]]) continue;
                 [known addObject:row[@"id"]];
                 [extra addObject:row];
             }
         }
-        // Preserve previous additions across partial or failed responses.
-        for (NSDictionary *row in oldExtras) {
-            if (![row isKindOfClass:NSDictionary.class] || ![row[@"id"] isKindOfClass:NSString.class]) continue;
-            if (![known containsObject:row[@"id"]]) [extra addObject:row];
+        if (!anySource) { finishCatalog(EACCatalogUnavailable); return; }
+        // Keep the last working records on a partial fetch. A successful
+        // refresh can also retire entries that the sources have removed.
+        if (!complete) {
+            for (NSDictionary *row in oldExtras) {
+                if (![row isKindOfClass:NSDictionary.class] || ![row[@"id"] isKindOfClass:NSString.class]) continue;
+                if (![known containsObject:row[@"id"]]) [extra addObject:row];
+            }
+            for (NSString *key in oldDurations)
+                if (!durations[key]) durations[key] = oldDurations[key];
         }
-        if (!durations.count) [durations addEntriesFromDictionary:oldDurations];
-        if ([extra isEqual:oldExtras] && [durations isEqual:oldDurations]) return;
-        EACCatalog *fresh = [[EACCatalog alloc] initWithRows:[rows arrayByAddingObjectsFromArray:extra] matches:matches durations:durations];
-        saveIndex(file, rows, matches, extra, durations);
-        publish(fresh);
+        BOOL saved = saveIndex(file, rows, matches, extra, durations, complete);
+        if (![extra isEqual:oldExtras] || ![durations isEqual:oldDurations]) {
+            EACCatalog *fresh = [[EACCatalog alloc] initWithRows:[rows arrayByAddingObjectsFromArray:extra]
+                                                        matches:matches durations:durations];
+            publish(fresh);
+        }
+        finishCatalog(complete && saved ? EACCatalogChecked : EACCatalogPartial);
     });
 }
 
-static void loadCatalog(void) {
+static void loadCatalog(EACCatalogCompletion manual) {
+    if (catalogWaiters) {
+        if (manual) [catalogWaiters addObject:[manual copy]];
+        return;
+    }
     NSURL *file = [folder URLByAppendingPathComponent:@"catalog-v2.json"];
     id cache = parseJSON([NSData dataWithContentsOfURL:file]);
     if (![cache isKindOfClass:NSDictionary.class]) cache = @{};
@@ -452,13 +490,15 @@ static void loadCatalog(void) {
         matches = asList(parseJSON([NSData dataWithContentsOfURL:[folder URLByAppendingPathComponent:@"spotify-matches.json"]]));
     }
     EACCatalog *local = [[EACCatalog alloc] initWithRows:[rows arrayByAddingObjectsFromArray:extra] matches:matches durations:durations];
-    if (local.count) {
+    if (local.count && !manual) {
         publish(local);
         double age = NSDate.date.timeIntervalSince1970 - [number(cache, @"updated") doubleValue];
         // Keep the old snapshot usable offline, but fetch manifest-only rows on upgrade.
         if ([cache[@"schema"] isEqual:@3] && durations.count && local.pairCount > 1 &&
             age >= 0 && age < 12*3600) return;
     }
+    catalogWaiters = [NSMutableArray array];
+    if (manual) [catalogWaiters addObject:[manual copy]];
     fetchDocuments(@{
         @"rows":@"Kochan29k/spotify-anticensor-addons/refs/heads/main/data/merged.json",
         @"matches":@"Kochan29k/spotify-anticensor-addons/refs/heads/main/data/spotify-matches.json"
@@ -472,12 +512,17 @@ static void loadCatalog(void) {
             dispatch_async(work, ^{ catalogFailed = YES; });
             // Continue with the cached ID table and its rejection list if
             // the independent community feed is reachable during an outage.
-            if (local.pairCount > 1) refreshCommunity(file, rows, matches, extra, durations);
+            if (local.pairCount > 1) refreshCommunity(file, rows, matches, extra, durations, NO);
+            else finishCatalog(EACCatalogUnavailable);
             return;
         }
-        saveIndex(file, newRows, newMatches, extra, durations);
-        publish(index);
-        refreshCommunity(file, newRows, newMatches, extra, durations);
+        if (![rows isEqual:newRows] || ![matches isEqual:newMatches]) {
+            // Publish the primary feed immediately. Until both community
+            // sources finish, a relaunch should still retry the update.
+            saveIndex(file, newRows, newMatches, extra, durations, NO);
+            publish(index);
+        }
+        refreshCommunity(file, newRows, newMatches, extra, durations, YES);
     });
 }
 
@@ -555,7 +600,7 @@ static void initialize(void) {
             cfg.HTTPMaximumConnectionsPerHost = 2;
             session = [NSURLSession sessionWithConfiguration:cfg];
             updateRate();
-            dispatch_async(indexing, ^{ loadCatalog(); });
+            dispatch_async(indexing, ^{ loadCatalog(nil); });
             NSNotificationCenter *events = NSNotificationCenter.defaultCenter;
             [events addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:nil
                 usingBlock:^(NSNotification *note) { outputEvent(RouteChanged); }];
@@ -664,6 +709,17 @@ static EACPhase currentPhase(void) {
     if (!stamp || clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - (stamp & ~UINT64_C(1)) > 500 * NSEC_PER_MSEC)
         return EACWaitingAudio;
     return (stamp & 1) ? EACReplacing : EACSyncing;
+}
+
+void EACRefreshCatalog(EACCatalogCompletion completion) {
+    initialize();
+    dispatch_async(work, ^{
+        if (!indexing) {
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(EACCatalogUnavailable); });
+            return;
+        }
+        dispatch_async(indexing, ^{ loadCatalog(completion); });
+    });
 }
 
 void EACReadStatus(void (^completion)(EACStatus)) {

@@ -1,6 +1,7 @@
 """Generate a private source tree for the pinned upstream, without modifying it."""
 import argparse
 import hashlib
+import re
 from pathlib import Path
 import shutil
 import tarfile
@@ -16,6 +17,13 @@ def replace(path, old, new):
     if contents.count(old) != 1:
         raise ValueError(f"Unexpected insertion point in {path.name}: {old}")
     path.write_text(contents.replace(old, new))
+
+
+def version():
+    value = (ROOT / "VERSION").read_text().strip()
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?", value):
+        raise ValueError("Invalid EAC release version")
+    return value
 
 
 def stage(root):
@@ -51,7 +59,9 @@ def stage(root):
     replace(startup, "        activateLiquidGlass()",
             "        activateLiquidGlass()\n        EACRowsGroup().activate()\n        EACStartUI()")
     settings = root / "Sources/EeveeSpotify/Settings/Views"
-    shutil.copyfile(ROOT / "Sources/EACStatusView.swift", settings / "EACStatusView.swift")
+    for name in ("EACStatusView.swift", "EACUpdates.swift"):
+        shutil.copyfile(ROOT / "Sources" / name, settings / name)
+    replace(settings / "EACStatusView.swift", "@EAC_VERSION@", version())
     marker = "            Section {\n                Button {\n                    isPresentingDevNoteSheet = true"
     replace(settings / "EeveeSettingsView.swift", marker, '''            Section {
                 SettingsLink(title: "AntiCensor", subtitle: "Подмена звука и каталог",
