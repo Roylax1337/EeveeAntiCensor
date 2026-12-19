@@ -91,7 +91,7 @@ https://github.com/user-attachments/assets/e9d61630-6452-4ab7-8a89-24e7c1366bb0
 
 ## Другие проекты
 
-- **Spotify на ПК** — [AntiCensor Add-ons](https://github.com/Kochan29k/spotify-anticensor-addons) и [AntiCensor](https://github.com/vvertax/AntiCensor) для замены треков через Spicetify.
+- **Spotify на ПК** — [AntiCensor Add-ons](https://github.com/Kochan29k/spotify-anticensor-addons) для замены треков через Spicetify.
 - **Яндекс Музыка** — [F_ckCensor](https://github.com/S4YN3X/F_ckCensor) для прослушивания оригинальных версий треков и удалённых альбомов.
 
 ## Ограничения беты
