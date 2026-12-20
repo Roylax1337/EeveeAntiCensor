@@ -43,6 +43,16 @@ static NSURL *currentLink, *upcomingLink;
 // callback must never keep the indicator green when rendering stops.
 static atomic_uint_fast64_t renderStamp;
 
+// Serial worker only. Device volume is applied downstream by iOS and
+// must never be sampled or restored as part of the track's mix.
+static NSArray *playbackOutput(void) {
+    NSArray<AVAudioSessionPortDescription *> *outputs = AVAudioSession.sharedInstance.currentRoute.outputs;
+    if (outputs.count != 1) return nil;
+    AVAudioSessionPortDescription *port = outputs.firstObject;
+    if (!port.UID.length || !port.portType.length) return nil;
+    return @[port.portType, port.UID];
+}
+
 bool EACReady(void) {
     return atomic_load(&ready) && !atomic_load(&spotifyOnly) && !atomic_load(&interrupted) &&
            atomic_load(&installedOutput) == atomic_load(&outputRevision);
@@ -61,25 +71,36 @@ bool EACRender(float **lanes, unsigned channels, unsigned frames, double rate) {
 
 static void install(EACDecodedTrack *track, unsigned rate, double seconds, unsigned tag, bool warm, bool transients) {
     if (tag != atomic_load(&generation)) return;
-    // A pause drops PCM but keeps the rate. A hard reset (route change,
-    // disable, exclusion or new source) passes zero and clears the level.
+    // Keep at most one in-memory bookmark. A pause can produce multiple
+    // empty player states or a category-change notification with the same
+    // physical output. Compare the route when installing actual PCM.
     static NSString *levelID;
     static NSURL *levelSource;
-    BOOL same = rate && activeOutput == atomic_load(&installedOutput) &&
-                [levelID isEqual:current] && [levelSource isEqual:currentLink];
-    levelID = rate ? current : nil;
-    levelSource = rate ? currentLink : nil;
+    static NSArray *levelOutput;
+    static unsigned levelRate, levelRevision;
+    BOOL same = !atomic_load(&spotifyOnly) && (!current ||
+                ([levelID isEqual:current] && ![excludedIDs containsObject:current]));
+    if (track) {
+        NSArray *output = playbackOutput();
+        BOOL sameOutput = output && levelOutput ? [output isEqual:levelOutput] :
+                          activeOutput == levelRevision;
+        same = same && current && [levelSource isEqual:currentLink] && rate == levelRate && sameOutput;
+        levelID = current;
+        levelSource = currentLink;
+        levelRate = rate;
+        levelOutput = output;
+        levelRevision = activeOutput;
+    }
     atomic_store(&ready, false);
     while (atomic_flag_test_and_set(&busy)) [NSThread sleepForTimeInterval:.001];
-    // A second pause during calibration must not save a partial fade.
-    float target = same && rate == cursor.rate && !cursor.level.probe ? cursor.level.target : 0;
+    EACResume resume = same ? EACSaveResume(&cursor) : (EACResume){0};
     owner = track;
     atomic_store(&renderStamp, 0);
     preview = nil;
     cursor = (EACSync){.pcm = owner.pcm.bytes, .length = owner.pcm.length / 4,
                        .marks = owner.marks.bytes,
                        .cursor = llround(seconds * rate), .rate = rate, .warmStart = warm,
-                       .transients = transients, .level = {.target = target}};
+                       .transients = transients, .resume = resume};
     installed = tag;
     atomic_store(&installedOutput, activeOutput);
     atomic_flag_clear(&busy);
@@ -834,7 +855,7 @@ void EACObserveState(id state) {
             anchor = seconds;
             stamp = now;
             if (!play) {
-                install(nil, paused ? sampleRate : 0, 0, tag, false, false);
+                install(nil, 0, 0, tag, false, false);
                 return;
             }
             updateRate();

@@ -12,8 +12,14 @@ typedef struct {
     float du, dv, dprod, sum, gap, sourcePower, playerPower;
 } EACTransientMatch;
 
-// Only the confirmed target may outlive a position reset. All other
-// measurements and ramps belong to one uninterrupted run of buffers.
+// Gain is relative to decoded PCM, before the device volume control.
+// The old position is only a hint. It must match incoming stereo again.
+typedef struct {
+    float gain;
+    int64_t frame;
+} EACResume;
+
+// Initial measurement only, never carried across a pause.
 typedef struct {
     float target, candidate;
     unsigned ramp, probe, steady, blocks;
@@ -29,12 +35,14 @@ typedef struct {
     unsigned rate, sweep, hits; // four verified windows lock until the host resets the cursor
     float gain;
     EACLevel level;
+    EACResume resume;
     bool warmStart, transients;
     EACTransientMatch mix;
     const int16_t *next;
     unsigned nextFrames, nextTrim, revision;
 } EACSync;
 
+EACResume EACSaveResume(const EACSync *s);
 unsigned EACLeadingSilence(const int16_t *pcm, int64_t frames, unsigned rate);
 unsigned EACQuietIntro(const int16_t *pcm, int64_t frames, unsigned rate);
 void EACIndex(const int16_t *pcm, int64_t frames, uint32_t *marks);

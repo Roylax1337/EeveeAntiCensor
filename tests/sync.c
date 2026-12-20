@@ -122,7 +122,7 @@ static void checkLevels(void) {
                 unsigned base = (run+1)*rate;
                 float normal = run == 5 ? .31f : .72f;
                 EACSync s = {.pcm=pcm, .length=Frames, .rate=rate, .cursor=base,
-                             .level={.target=run < 4 ? prior : 0}};
+                             .resume={.gain=run < 4 ? prior : 0}};
                 float last = -1;
                 for (unsigned pos = 0; pos < rate; pos += n) {
                     for (unsigned i = 0; i < n; ++i) {
@@ -137,8 +137,12 @@ static void checkLevels(void) {
                         continue;
                     }
                     assert(pos >= 3*n && s.cursor == base+pos+n);
-                    // The two channels must follow one continuous ramp, even
-                    // when it finishes partway through a large callback.
+                    // Even a seek with no usable position hint must use
+                    // the saved mix on the very first replacement sample.
+                    if (run > 0 && run < 4) {
+                        assert(s.gain == prior && !s.level.ramp && !s.level.probe);
+                        assert(left[0] == pcm[2*(base+pos)]*(prior/32768));
+                    }
                     for (unsigned i = 0; i < n; ++i) {
                         const int16_t *p = pcm + 2*(base+pos+i);
                         if (abs(p[0]) < 1024) continue;
@@ -165,6 +169,64 @@ static void checkLevels(void) {
             }
             assert(EACReplace(&s, left, right, N) == (k >= 3));
             if (k >= 3) assert(fabsf(s.gain-.5f) < .00001f);
+        }
+    }
+}
+
+static void checkResume(void) {
+    EACIndex(pcm, Frames, marks);
+    const unsigned sizes[] = {64, 128, 256, 480, 1024, 4096};
+    for (unsigned rate = 44100; rate <= 48000; rate += 3900) {
+        for (unsigned k = 0; k < sizeof sizes / sizeof *sizes; ++k) {
+            unsigned n = sizes[k], at = rate;
+            // Pause while the initial measurement is still running.
+            EACSync s = {.pcm=pcm, .length=Frames, .rate=rate, .cursor=at};
+            for (unsigned i = 0; i < 4; ++i, at += n) {
+                fillBuffer(at, n);
+                assert(EACReplace(&s, left, right, n) == (i == 3));
+            }
+            assert(s.level.probe && s.gain == .5f);
+            for (int run = 0; run < 3; ++run) {
+                EACResume saved = EACSaveResume(&s);
+                assert(saved.gain == .5f && saved.frame == at);
+                // Repeated pause reports, a stale player clock, and a
+                // partial buffer consumed by Spotify after pausing.
+                s = (EACSync){.resume=saved};
+                if (run == 2 && n >= 128) at += 1003;
+                s = (EACSync){.pcm=pcm, .marks=marks, .length=Frames, .rate=rate, .cursor=at-rate/5,
+                              .resume=EACSaveResume(&s)};
+                for (unsigned i = 0; i < rate; i += n, at += n) {
+                    fillBuffer(at, n);
+                    float fade = run == 0 ? .8f : run == 1 ? .3f : 1.5f;
+                    if (i < 7*rate/10) {
+                        for (unsigned j = 0; j < n; ++j) {
+                            left[j] *= fade;
+                            right[j] *= fade;
+                        }
+                    }
+                    assert(EACReplace(&s, left, right, n));
+                    assert(s.gain == .5f && s.cursor == at+n && !s.level.ramp && !s.level.probe);
+                    for (unsigned j = 0; j < n; ++j) {
+                        assert(left[j] == pcm[2*(at+j)]/65536.f);
+                        assert(right[j] == pcm[2*(at+j)+1]/65536.f);
+                    }
+                }
+            }
+
+            // Silence cannot prove position. Seeking while paused must
+            // discard the old offset without discarding the playback level.
+            s = (EACSync){.pcm=pcm, .length=Frames, .rate=rate, .cursor=at+rate/4,
+                          .resume=EACSaveResume(&s)};
+            memset(left, 0, sizeof left);
+            memset(right, 0, sizeof right);
+            assert(!EACReplace(&s, left, right, n) && left[0] == 0);
+            at += rate/4+n;
+            for (unsigned j = 0; j < 4; ++j, at += n) {
+                fillBuffer(at, n);
+                if (EACReplace(&s, left, right, n))
+                    assert(s.cursor == at+n && left[0] == pcm[2*at]/65536.f);
+            }
+            assert(s.hits == 4 && s.cursor == at);
         }
     }
 }
@@ -248,6 +310,7 @@ int main(void) {
     checkTransientSync();
     checkFalseStarts();
     checkLevels();
+    checkResume();
     checkIntro();
     checkSeeks();
     for (int delay = -24000; delay <= 24000; delay += 1000) {
@@ -322,5 +385,5 @@ int main(void) {
     s = (EACSync){.pcm=pcm, .length=Frames, .rate=48000, .warmStart=true};
     fill(0);
     assert(!EACReplace(&s, left, right, N));
-    puts("Playback levels, mix differences, repeated beats, false starts, 96 interrupted sweeps, 256 seek cases, 49 local offsets, warm starts, ambiguity, silence and end checks passed");
+    puts("First-frame resumes, playback levels, mix differences, repeated beats, false starts, 96 interrupted sweeps, 256 seek cases, 49 local offsets, warm starts, ambiguity, silence and end checks passed");
 }

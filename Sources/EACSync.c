@@ -175,16 +175,20 @@ static bool boundary(EACSync *s, float *l, float *r, unsigned n) {
     return tail >= 64 || head >= 64;
 }
 
-// Position and playback level have different lifetimes. After a seek or
-// pause the first buffers can still be fading in. Only restore a nearby
-// level (within about 3 dB), never force an old gain across a large change.
+EACResume EACSaveResume(const EACSync *s) {
+    // Repeated pause reports and aborted searches may not replace an
+    // audible level with a candidate or with an unfinished ramp's target.
+    if (s->hits != 4) return s->resume;
+    if (!(s->gain > 0 && s->gain <= 1) || s->cursor >= s->length) return (EACResume){0};
+    return (EACResume){.gain=s->gain, .frame=s->cursor};
+}
+
 static void beginLevel(EACSync *s) {
-    float prior = s->level.target;
-    if (prior > 0 && prior <= 1 && s->gain >= prior*.708f && s->gain <= prior*1.413f) {
-        s->level = (EACLevel){.target=prior, .ramp=s->rate/20};
-    } else {
-        s->level = (EACLevel){.target=s->gain, .probe=s->gain < 1 ? s->rate/2 : 0};
-    }
+    // Fade-in buffers are evidence of timing only. Resume at the exact
+    // level last written, regardless of the incoming fade's depth or length.
+    bool resume = s->resume.gain > 0 && s->resume.gain <= 1;
+    if (resume) s->gain = s->resume.gain;
+    s->level = (EACLevel){.target=s->gain, .probe=!resume && s->gain < 1 ? s->rate/2 : 0};
 }
 
 // Without a usable reference, allow one correction during the first half
@@ -386,6 +390,37 @@ bool EACReplace(EACSync *s, float *left, float *right, unsigned n) {
         s->hits = 0;
         s->mix = (EACTransientMatch){0};
         return false;
+    }
+    // At a normal resume the very next rendered frame often continues
+    // exactly where the previous callback ended. Check that location
+    // before waiting for a full search. Never infer alignment from time.
+    if (!s->hits && s->resume.frame > 0 && energy >= 1e-5f) {
+        int64_t frame = s->resume.frame;
+        s->resume.frame = 0;
+        int64_t delta = frame - at;
+        if (delta >= -(int64_t)s->rate/2 && delta <= s->rate/2 &&
+            frame <= s->length - n && s->resume.gain > 0 && s->resume.gain <= 1) {
+            float match = score(s, frame, indices, input, energy, &gain);
+            // The player can consume a few more buffers while pausing.
+            // Try its unique indexed offset now instead of waiting for a
+            // later sweep. Keep the same strict full-buffer verification.
+            if (match < .99f && n >= 128 && !s->transients) {
+                int64_t found = recover(s, at, left, right, n, indices, input, energy);
+                if (found >= 0 && found >= at-s->rate/2 && found <= at+s->rate/2) {
+                    frame = found;
+                    match = score(s, frame, indices, input, energy, &gain);
+                }
+            }
+            if (match >= .99f && verifiedGain(s->pcm + 2*frame, left, right, n) > 0) {
+                s->cursor = frame+n;
+                s->hits = 4;
+                beginLevel(s);
+                return copyLocked(s, frame, left, right, n);
+            }
+            // Small clock discrepancies still require a unique peak and
+            // the same four stereo checks as a cached track start.
+            if (n >= 256 && !s->transients) fast = true;
+        }
     }
     // The catalog enables this second verifier only for tested ID pairs.
     // It never moves the main search clock or writes audio before lock.
