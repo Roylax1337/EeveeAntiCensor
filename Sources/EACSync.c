@@ -175,10 +175,70 @@ static bool boundary(EACSync *s, float *l, float *r, unsigned n) {
     return tail >= 64 || head >= 64;
 }
 
-static bool copyLocked(const EACSync *s, int64_t at, float *left, float *right, unsigned n) {
-    const int16_t *p = s->pcm + 2 * at;
-    float scale = s->gain / 32768;
+// Position and playback level have different lifetimes. After a seek or
+// pause the first buffers can still be fading in. Only restore a nearby
+// level (within about 3 dB), never force an old gain across a large change.
+static void beginLevel(EACSync *s) {
+    float prior = s->level.target;
+    if (prior > 0 && prior <= 1 && s->gain >= prior*.708f && s->gain <= prior*1.413f) {
+        s->level = (EACLevel){.target=prior, .ramp=s->rate/20};
+    } else {
+        s->level = (EACLevel){.target=s->gain, .probe=s->gain < 1 ? s->rate/2 : 0};
+    }
+}
+
+// Without a usable reference, allow one correction during the first half
+// second. Require a sustained, proportional stereo signal, so an edit,
+// silence or a single loud beat cannot set the level for the whole song.
+static void checkOpening(EACSync *s, const int16_t *p, const float *l,
+                         const float *r, unsigned n) {
+    EACLevel *g = &s->level;
+    if (n > g->probe) n = g->probe;
+    g->probe -= n;
+    float xx = 0, yy = 0, xy = 0;
     for (unsigned i = 0; i < n; ++i) {
+        float a = p[2*i]/32768.f, b = p[2*i+1]/32768.f;
+        xx += l[i]*l[i] + r[i]*r[i];
+        yy += a*a + b*b;
+        xy += l[i]*a + r[i]*b;
+    }
+    if (!(xx > n*1e-5f && yy > n*1e-5f && xy > .985f*sqrtf(xx*yy) &&
+          xy > g->target*1.025f*yy && xy < 4*yy)) {
+        g->steady = g->blocks = 0;
+        return;
+    }
+    float gain = fminf(1, xy/yy);
+    if (!g->steady || fabsf(gain-g->candidate) > .02f*g->candidate) {
+        g->candidate = gain;
+        g->steady = g->blocks = 0;
+    }
+    g->steady += n;
+    ++g->blocks;
+    if (g->blocks >= 3 && g->steady >= s->rate/10) {
+        g->target = gain;
+        g->ramp = s->rate/10;
+        g->probe = 0;
+    }
+}
+
+static bool copyLocked(EACSync *s, int64_t at, float *left, float *right, unsigned n) {
+    const int16_t *p = s->pcm + 2 * at;
+    EACLevel *g = &s->level;
+    if (g->probe) checkOpening(s, p, left, right, n);
+    unsigned i = 0;
+    if (g->ramp) {
+        float start = s->gain, step = (g->target - start)/g->ramp;
+        unsigned count = n < g->ramp ? n : g->ramp;
+        for (; i < count; ++i) {
+            float scale = (start + step*(i+1)) / 32768;
+            left[i] = p[2*i] * scale;
+            right[i] = p[2*i+1] * scale;
+        }
+        s->gain = count == g->ramp ? g->target : start + step*count;
+        g->ramp -= count;
+    }
+    float scale = s->gain / 32768;
+    for (; i < n; ++i) {
         left[i] = p[2 * i] * scale;
         right[i] = p[2 * i + 1] * scale;
     }
@@ -335,6 +395,7 @@ bool EACReplace(EACSync *s, float *left, float *right, unsigned n) {
             s->mix = (EACTransientMatch){0};
             s->cursor = where+n;
             s->hits = 4;
+            beginLevel(s);
             return copyLocked(s, where, left, right, n);
         }
         // On this mix four short buffers can fit inside a single bass
@@ -388,6 +449,7 @@ bool EACReplace(EACSync *s, float *left, float *right, unsigned n) {
         if (s->transients) s->mix = (EACTransientMatch){0};
         s->cursor = s->candidate;
         s->sweep = 0;
+        beginLevel(s);
         return copyLocked(s, at, left, right, n);
     }
     s->hits = 0;

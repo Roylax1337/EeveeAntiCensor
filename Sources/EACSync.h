@@ -12,6 +12,13 @@ typedef struct {
     float du, dv, dprod, sum, gap, sourcePower, playerPower;
 } EACTransientMatch;
 
+// Only the confirmed target may outlive a position reset. All other
+// measurements and ramps belong to one uninterrupted run of buffers.
+typedef struct {
+    float target, candidate;
+    unsigned ramp, probe, steady, blocks;
+} EACLevel;
+
 // One immutable decoded track, stereo interleaved S16 at the device rate.
 // Only the render thread mutates the cursor. No files or allocations there.
 typedef struct {
@@ -21,6 +28,7 @@ typedef struct {
     int64_t candidate; // next source position for a provisional match (hits 1–3)
     unsigned rate, sweep, hits; // four verified windows lock until the host resets the cursor
     float gain;
+    EACLevel level;
     bool warmStart, transients;
     EACTransientMatch mix;
     const int16_t *next;

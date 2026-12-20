@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum { N = 480, Frames = 48000 * 20 };
@@ -108,6 +109,66 @@ static void checkFalseStarts(void) {
     }
 }
 
+static void checkLevels(void) {
+    const unsigned sizes[] = {128, 256, 480, 1024, 4096};
+    for (unsigned rate = 44100; rate <= 48000; rate += 3900) {
+        for (unsigned k = 0; k < sizeof sizes / sizeof *sizes; ++k) {
+            unsigned n = sizes[k];
+            // Start, resume, seek, resume after a large drop, fresh output
+            // fading in, then a different song with a quieter steady level.
+            const float opening[] = {.72f, .58f, .76f, .22f, .60f, .31f};
+            float prior = 0;
+            for (unsigned run = 0; run < sizeof opening / sizeof *opening; ++run) {
+                unsigned base = (run+1)*rate;
+                float normal = run == 5 ? .31f : .72f;
+                EACSync s = {.pcm=pcm, .length=Frames, .rate=rate, .cursor=base,
+                             .level={.target=run < 4 ? prior : 0}};
+                float last = -1;
+                for (unsigned pos = 0; pos < rate; pos += n) {
+                    for (unsigned i = 0; i < n; ++i) {
+                        float fade = fminf(1, (pos+i)/(.12f*rate));
+                        float level = opening[run] + (normal-opening[run])*fade;
+                        left[i] = pcm[2*(base+pos+i)]*(level/32768);
+                        right[i] = pcm[2*(base+pos+i)+1]*(level/32768);
+                    }
+                    float a = left[0], b = right[n-1];
+                    if (!EACReplace(&s, left, right, n)) {
+                        assert(left[0] == a && right[n-1] == b && pos < rate/4);
+                        continue;
+                    }
+                    assert(pos >= 3*n && s.cursor == base+pos+n);
+                    // The two channels must follow one continuous ramp, even
+                    // when it finishes partway through a large callback.
+                    for (unsigned i = 0; i < n; ++i) {
+                        const int16_t *p = pcm + 2*(base+pos+i);
+                        if (abs(p[0]) < 1024) continue;
+                        float level = left[i]*32768/p[0];
+                        assert(level > 0 && level <= 1);
+                        assert(fabsf(right[i]-p[1]*(level/32768)) < 1e-5f);
+                        if (last > 0) assert(fabsf(level-last) < .002f);
+                        last = level;
+                    }
+                }
+                assert(s.hits == 4 && !s.level.ramp && !s.level.probe);
+                assert(fabsf(s.gain-normal) < .0001f && fabsf(last-normal) < .0001f);
+                prior = s.level.target;
+            }
+        }
+
+        // Neither one loud block nor unrelated audio is evidence of a fade.
+        // Once the opening has passed, even a sustained change is ignored.
+        EACSync s = {.pcm=pcm, .length=Frames, .rate=rate};
+        for (unsigned k = 0; k < 120; ++k) {
+            fill((k > 8 && k < 50 ? k+200 : k)*N);
+            if (k >= 8) {
+                for (unsigned j = 0; j < N; ++j) { left[j] *= 1.8f; right[j] *= 1.8f; }
+            }
+            assert(EACReplace(&s, left, right, N) == (k >= 3));
+            if (k >= 3) assert(fabsf(s.gain-.5f) < .00001f);
+        }
+    }
+}
+
 static void checkIntro(void) {
     for (unsigned rate = 44100; rate <= 48000; rate += 3900) {
         // A silent output callback before a cached intro is not evidence.
@@ -186,6 +247,7 @@ int main(void) {
     }
     checkTransientSync();
     checkFalseStarts();
+    checkLevels();
     checkIntro();
     checkSeeks();
     for (int delay = -24000; delay <= 24000; delay += 1000) {
@@ -260,5 +322,5 @@ int main(void) {
     s = (EACSync){.pcm=pcm, .length=Frames, .rate=48000, .warmStart=true};
     fill(0);
     assert(!EACReplace(&s, left, right, N));
-    puts("Mix differences, repeated beats, false starts, 96 interrupted sweeps, 256 seek cases, 49 local offsets, warm starts, ambiguity, silence and end checks passed");
+    puts("Playback levels, mix differences, repeated beats, false starts, 96 interrupted sweeps, 256 seek cases, 49 local offsets, warm starts, ambiguity, silence and end checks passed");
 }

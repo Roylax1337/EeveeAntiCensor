@@ -37,6 +37,8 @@ static unsigned installed;
 static EACDecodedTrack *owner;
 static NSData *preview;
 static EACSync cursor;
+static NSString *current, *upcoming;
+static NSURL *currentLink, *upcomingLink;
 // Low bit reports the result of the most recent audio callback. A stale
 // callback must never keep the indicator green when rendering stops.
 static atomic_uint_fast64_t renderStamp;
@@ -59,15 +61,25 @@ bool EACRender(float **lanes, unsigned channels, unsigned frames, double rate) {
 
 static void install(EACDecodedTrack *track, unsigned rate, double seconds, unsigned tag, bool warm, bool transients) {
     if (tag != atomic_load(&generation)) return;
+    // A pause drops PCM but keeps the rate. A hard reset (route change,
+    // disable, exclusion or new source) passes zero and clears the level.
+    static NSString *levelID;
+    static NSURL *levelSource;
+    BOOL same = rate && activeOutput == atomic_load(&installedOutput) &&
+                [levelID isEqual:current] && [levelSource isEqual:currentLink];
+    levelID = rate ? current : nil;
+    levelSource = rate ? currentLink : nil;
     atomic_store(&ready, false);
     while (atomic_flag_test_and_set(&busy)) [NSThread sleepForTimeInterval:.001];
+    // A second pause during calibration must not save a partial fade.
+    float target = same && rate == cursor.rate && !cursor.level.probe ? cursor.level.target : 0;
     owner = track;
     atomic_store(&renderStamp, 0);
     preview = nil;
     cursor = (EACSync){.pcm = owner.pcm.bytes, .length = owner.pcm.length / 4,
                        .marks = owner.marks.bytes,
                        .cursor = llround(seconds * rate), .rate = rate, .warmStart = warm,
-                       .transients = transients};
+                       .transients = transients, .level = {.target = target}};
     installed = tag;
     atomic_store(&installedOutput, activeOutput);
     atomic_flag_clear(&busy);
@@ -190,7 +202,6 @@ static NSData *decode(NSURL *url, unsigned rate) {
 }
 
 static dispatch_queue_t work;
-static NSString *current, *upcoming;
 static double anchor, stamp;
 static BOOL playing;
 static EACPhase playerPhase = EACWaiting;
@@ -198,7 +209,6 @@ static BOOL catalogFailed, decodeFailed;
 static unsigned sampleRate, activeTag;
 static EACCatalog *catalog;
 static NSDictionary *currentInfo, *upcomingInfo;
-static NSURL *currentLink, *upcomingLink;
 static NSMutableSet<NSURL *> *pending;
 static NSMutableDictionary<NSURL *, NSNumber *> *failures;
 static const uint64_t diskLimit = 256 * 1024 * 1024;
@@ -786,10 +796,10 @@ void EACObserveState(id state) {
     NSNumber *speed = number(state, @"playbackSpeed");
     NSNumber *isPlaying = number(state, @"isPlaying");
     // Pausing can zero the rate before isPlaying changes, or omit position.
-    // Interpret those reports for the UI independently of the audio gate.
+    // A reported pause closes the audio gate even if isPlaying is stale.
     BOOL paused = (isPlaying && !isPlaying.boolValue) || (speed && speed.doubleValue == 0) ||
                   number(state, @"isPaused").boolValue;
-    BOOL play = key && isPlaying.boolValue && pos &&
+    BOOL play = !paused && key && isPlaying.boolValue && pos &&
                 isfinite(seconds) && seconds >= 0 && seconds < 86400 &&
                 (!speed || speed.doubleValue == 1);
     double now = NSProcessInfo.processInfo.systemUptime;
@@ -824,7 +834,7 @@ void EACObserveState(id state) {
             anchor = seconds;
             stamp = now;
             if (!play) {
-                install(nil, 0, 0, tag, false, false);
+                install(nil, paused ? sampleRate : 0, 0, tag, false, false);
                 return;
             }
             updateRate();
