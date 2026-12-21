@@ -50,6 +50,7 @@ EeveeAntiCensor — твик антицензуры для Spotify на iOS на
 | --- | --- |
 | Подпись сертификатом: Feather, ESign, Scarlet и другие | Готовая IPA с пометкой **Patched** |
 | SideStore | Готовая обычная IPA **без Patched** |
+| [TrollStore](https://github.com/opa334/TrollStore) | Готовая IPA с пометкой **Patched** |
 | Самостоятельное встраивание через Feather | Чистая IPA Spotify 9.2.2 + `.deb` |
 
 **Чем подписать IPA?** [Feather](https://github.com/claration/feather) — основной способ, для которого подготовлена инструкция. [ESign](https://www.enqapp.com/en/) и [Scarlet](https://github.com/DebianArch64/ScarletGuide/blob/main/scarlet/certificates-developer-login.md) — другие примеры приложений для подписи собственным сертификатом (`.p12` и `.mobileprovision`). Можно использовать и другие установщики с такой возможностью, но совместимость конкретной сборки с каждым из них не подтверждена.
@@ -57,7 +58,7 @@ EeveeAntiCensor — твик антицензуры для Spotify на iOS на
 Готовые сборки и информация о них — в [Telegram](https://t.me/EeveeAntiCensor). В [GitHub Releases](https://github.com/Roylax1337/EeveeAntiCensor/releases/latest) находится пакет твика `.deb`, а не приложение.
 
 > [!IMPORTANT]
-> Если в IPA уже встроены Eevee и AntiCensor, повторно добавлять `.deb` не нужно. Этот пакет `.deb` не предназначен для установки через SideStore, Sileo или Zebra.
+> Если в IPA уже встроены Eevee и AntiCensor, повторно добавлять `.deb` не нужно. Этот пакет `.deb` не предназначен для прямой установки через SideStore, TrollStore, Sileo или Zebra.
 
 <details>
 <summary><b>Feather — установка готовой IPA</b></summary>
@@ -82,6 +83,15 @@ Feather — документированный способ установки. 
 <summary><b>SideStore — установка готовой IPA</b></summary>
 
 В SideStore откройте My Apps → + и выберите обычную IPA без пометки Patched. Отдельно `.deb` не добавляется.
+
+</details>
+
+<details>
+<summary><b>TrollStore — установка готовой IPA</b></summary>
+
+Скачайте готовую **Patched IPA** из [Telegram-канала](https://t.me/EeveeAntiCensor), откройте файл через TrollStore и подтвердите установку. Сертификат, повторная подпись и отдельный `.deb` не нужны.
+
+TrollStore подходит только для поддерживаемых версий iOS. С учётом требований EeveeAntiCensor (iOS 16.1+) это iOS 16.1–16.6.1, 16.7 RC (20H18) и 17.0. Подробнее: [TrollStore](https://github.com/opa334/TrollStore). Выбор Patched соответствует [рекомендациям базового проекта EeveeSpotify](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/blob/Master/common_issues.md).
 
 </details>
 
@@ -257,7 +267,13 @@ EeveeAntiCensor автоматически заменяет цензуриров
 <details>
 <summary><b>Работает ли с Spotify Connect и CarPlay?</b></summary>
 
-Подмена обрабатывается на iPhone. Если Spotify Connect воспроизводит звук на другом устройстве, подмена там не работает. Доступность CarPlay зависит от профиля подписи. Поддерживается стерео 44,1 или 48 кГц, скорость 1× без наложения треков.
+**Вывод звука:** антицензура работает при воспроизведении на iPhone, в том числе при выводе звука через Bluetooth и CarPlay. Если Spotify Connect воспроизводит звук непосредственно на другом устройстве, подмена там не работает.
+
+**Приложение Spotify на экране CarPlay:** для появления приложения и доступа к его интерфейсу нужна подпись с соответствующими правами CarPlay (entitlements) в профиле либо установка через TrollStore с сохранёнными правами приложения. Обычный сертификат без этих прав не гарантирует отображение Spotify. Подробнее: [Apple CarPlay](https://developer.apple.com/documentation/carplay/preparing-your-ios-app-for-carplay-development) и [справка EeveeSpotify](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/blob/Master/common_issues.md).
+
+**Интерфейс AntiCensor в CarPlay** отдельно пока не разрабатывался и не тестировался. Поддержка вывода звука не означает, что статусы, метки E и меню AntiCensor доступны на экране автомобиля.
+
+Для подмены поддерживается стерео 44,1 или 48 кГц, скорость 1× без наложения треков.
 
 </details>
 
@@ -283,7 +299,8 @@ EeveeAntiCensor автоматически заменяет цензуриров
 EeveeAntiCensor is an iOS tweak based on EeveeSpotifyReincarnated that automatically replaces censored Spotify tracks with matching uncensored recordings from community catalogs during playback. It synchronizes the recordings and keeps playback controls in Spotify. If no suitable recording is available or synchronization fails, Spotify audio continues playing.
 
 - Compatibility: iOS 16.1+, Spotify 9.2.2, Eevee 7.5.1 included. No jailbreak required.
-- Installation: use the appropriate prebuilt IPA for your signing method (Patched for certificate-based signing (Feather is the documented method; ESign and Scarlet are alternatives whose compatibility with this build is not confirmed), regular IPA for SideStore), or inject the `.deb` into a clean compatible IPA using Feather.
+- Installation: use the appropriate prebuilt IPA for your signing method (Patched for certificate-based signing (Feather is the documented method; ESign and Scarlet are alternatives whose compatibility with this build is not confirmed), regular IPA for SideStore; Patched IPA for TrollStore on supported iOS versions), or inject the `.deb` into a clean compatible IPA using Feather.
+- CarPlay: replacement audio works when playback is processed on the iPhone, including Bluetooth and CarPlay audio output. Displaying Spotify on the CarPlay screen requires a signing profile with CarPlay entitlements or a TrollStore installation retaining the required entitlements. The AntiCensor CarPlay interface has not been developed or tested. Remote Spotify Connect playback is not supported.
 - Setup: Spotify Settings → Eevee → AntiCensor. Load the catalog, enable automatic replacement, disable crossfade and use 1× playback speed.
 - Red E indicates a matching recording; green E in the mini-player indicates active replacement.
 - First playback: if the original recording is not cached, the tweak downloads the entire file before synchronization. Download time depends on connection speed, file size and the source server. Spotify continues playing while the replacement is prepared.
