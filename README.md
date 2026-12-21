@@ -4,9 +4,9 @@
 
 **Бесшовная подмена треков на версии без цензуры в штатном плеере Spotify**
 
-[Релиз 1.0.0-beta.12](https://github.com/Roylax1337/EeveeAntiCensor/releases/tag/v1.0.0-beta.12) · [Сборки 1.0.0-beta.12](https://github.com/Roylax1337/EeveeAntiCensor/actions/workflows/feather.yml) · iOS 16.1+ · Spotify 9.2.2 · Eevee 7.5.1
+[Релиз 1.0.0-beta.14](https://github.com/Roylax1337/EeveeAntiCensor/releases/tag/v1.0.0-beta.14) · [Сборки 1.0.0-beta.14](https://github.com/Roylax1337/EeveeAntiCensor/actions/workflows/feather.yml) · iOS 16.1+ · Spotify 9.2.2 · Eevee 7.5.1
 
-[Скачать .deb](https://github.com/Roylax1337/EeveeAntiCensor/releases/download/v1.0.0-beta.12/EeveeAntiCensor-1.0.0-beta.12.deb) · [Установка](#установка) · [Скриншоты](#скриншоты) · [Видео](#видео) · [Сборка](docs/BUILD.md) · [Ошибки](https://github.com/Roylax1337/EeveeAntiCensor/issues/new?template=beta.md)
+[Скачать .deb](https://github.com/Roylax1337/EeveeAntiCensor/releases/download/v1.0.0-beta.14/EeveeAntiCensor-1.0.0-beta.14.deb) · [Установка](#установка) · [Скриншоты](#скриншоты) · [Видео](#видео) · [Сборка](docs/BUILD.md) · [Ошибки](https://github.com/Roylax1337/EeveeAntiCensor/issues/new?template=beta.md)
 
 </div>
 
@@ -69,7 +69,7 @@ AntiCensor находит трек в [каталоге сообщества](ht
 
 В **Eevee → AntiCensor → Исключения** трек убирается из списка свайпом влево. Для нескольких треков — **Изменить → выбор треков или «Выделить все» → Удалить из исключений**.
 
-### В разработке · после беты 12
+### Что нового в 1.0.0-beta.14
 
 В списках и плеере учитываются разные варианты имён артистов, например «Скриптонит» и Skryptonite. Для совместных треков учитывается и порядок исполнителей. Если Spotify передал в очередь больше имён, чем в плеер, эти данные можно использовать для того же трека.
 
@@ -86,7 +86,7 @@ AntiCensor находит трек в [каталоге сообщества](ht
 
 В **Eevee → AntiCensor → Кеш замен** можно выбрать 256 МБ, 512 МБ, 1 ГБ, 2 ГБ или 4 ГБ. По умолчанию остаётся 256 МБ. Рядом с каждым размером указано, сколько примерно треков поместится. При уменьшении лимита сначала удаляются самые старые записи.
 
-Сообщить об ошибке или предложить улучшение можно в [чате проекта в Telegram](https://t.me/EeveeAntiCensorChat). В следующей сборке ссылка появится в **Eevee → AntiCensor → О проекте → Ошибки и предложения**.
+Сообщить об ошибке или предложить улучшение можно в [чате проекта в Telegram](https://t.me/EeveeAntiCensorChat). Чат также доступен в **Eevee → AntiCensor → О проекте → Ошибки и предложения**.
 
 ### Обновления
 
