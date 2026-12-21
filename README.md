@@ -1,10 +1,12 @@
 <div align="center">
 
-# EeveeAntiCensor
+# EeveeAntiCensor — Spotify без цензуры на iPhone
 
-**Spotify на iPhone — с оригинальными версиями треков.**
+**Антицензура для Spotify на iOS без джейлбрейка.**
 
-Антицензура прямо в привычном плеере. Без джейлбрейка и переключения между приложениями.
+Оригинальные версии треков прямо в привычном плеере.
+
+[English overview](#english-overview)
 
 [![Скачать IPA](https://img.shields.io/badge/Скачать_IPA-Telegram-229ED9?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/EeveeAntiCensor)
 [![Релизы](https://img.shields.io/badge/GitHub-Релизы-24292f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Roylax1337/EeveeAntiCensor/releases/latest)
@@ -19,13 +21,15 @@
 
 </div>
 
-## Что это?
+## Что такое EeveeAntiCensor?
 
-EeveeAntiCensor — модификация Spotify для iPhone на базе Eevee. Если в каталоге сообщества есть подходящая версия трека без цензуры, твик автоматически подменяет звук во время воспроизведения. Песня продолжается с того же момента, а управление остаётся в Spotify.
+EeveeAntiCensor — твик антицензуры для Spotify на iOS на базе [EeveeSpotifyReincarnated](https://github.com/SideloadLabs/EeveeSpotifyReincarnated). Он позволяет слушать песни без цензуры на iPhone: если в каталоге сообщества есть подходящая оригинальная запись, твик автоматически синхронизирует её и подменяет звук во время воспроизведения. Песня продолжается с того же момента, а управление остаётся в Spotify.
 
 Если подходящей записи нет или синхронизация не удалась, продолжает играть Spotify.
 
 ## Возможности
+
+Функции опубликованной бета-версии. Изменения новых сборок см. в [релизах](https://github.com/Roylax1337/EeveeAntiCensor/releases) и [Telegram](https://t.me/EeveeAntiCensor).
 
 <table>
 <tr><td width="50%" valign="top"><b>🎵 Автоподмена</b><p>Поиск подходящей записи и переключение на версию без цензуры.</p></td><td width="50%" valign="top"><b>🔄 Синхронизация</b><p>Продолжение песни с того же момента, в том числе после перемотки.</p></td></tr>
@@ -90,7 +94,7 @@ EeveeAntiCensor — модификация Spotify для iPhone на базе E
 
 | Плеер | Режимы | Любимые треки | Настройки |
 | :---: | :---: | :---: | :---: |
-| [<img src="docs/screenshots/player.png" width="180" alt="Статус подмены в плеере">](docs/screenshots/player.png) | [<img src="docs/screenshots/mode.png" width="180" alt="Режимы подмены">](docs/screenshots/mode.png) | [<img src="docs/screenshots/liked.png" width="180" alt="Метки треков">](docs/screenshots/liked.png) | [<img src="docs/screenshots/settings.png" width="180" alt="Настройки AntiCensor">](docs/screenshots/settings.png) |
+| [<img src="docs/screenshots/player.png" width="180" alt="EeveeAntiCensor для Spotify iOS: статус подмены трека">](docs/screenshots/player.png) | [<img src="docs/screenshots/mode.png" width="180" alt="Режимы подмены">](docs/screenshots/mode.png) | [<img src="docs/screenshots/liked.png" width="180" alt="Метки треков">](docs/screenshots/liked.png) | [<img src="docs/screenshots/settings.png" width="180" alt="Настройки антицензуры Spotify на iPhone">](docs/screenshots/settings.png) |
 
 ### Что означают метки и статусы?
 
@@ -131,6 +135,22 @@ https://github.com/user-attachments/assets/e9d61630-6452-4ab7-8a89-24e7c1366bb0
 Автоматическая проверка каталога выполняется при запуске Spotify, если с последнего полного обновления прошло 12 часов. Сборки из Actions и Telegram учитываются проверкой версии после публикации в GitHub Releases.
 
 ## FAQ
+
+### Как убрать цензуру в Spotify на iPhone?
+
+EeveeAntiCensor автоматически заменяет цензурированные треки на подходящие версии без цензуры из каталогов сообщества прямо во время воспроизведения. Для работы установите совместимую IPA, загрузите каталог и включите автоподмену. Джейлбрейк не требуется. [Инструкция по установке](#установка).
+
+### Можно ли слушать трек без цензуры, если оригинала нет в Spotify?
+
+Да, если подходящая запись доступна в поддерживаемом внешнем каталоге. Если записи нет или синхронизация не удалась, продолжает играть Spotify. Твик не восстанавливает вырезанные слова самостоятельно.
+
+### Где скачать Spotify с антицензурой для iOS?
+
+Готовые сборки и новости публикуются в [Telegram-канале EeveeAntiCensor](https://t.me/EeveeAntiCensor). В [GitHub Releases](https://github.com/Roylax1337/EeveeAntiCensor/releases/latest) доступен пакет `.deb` для самостоятельного встраивания в IPA через Feather.
+
+### Почему не стоит путать красную E и обычную метку Explicit?
+
+Серая E — стандартная метка Spotify. Красная E в EeveeAntiCensor означает наличие подходящей записи, а зелёная E в мини-плеере — активную подмену.
 
 <details>
 <summary><b>Красная E есть, но цензура осталась</b></summary>
@@ -180,9 +200,35 @@ https://github.com/user-attachments/assets/e9d61630-6452-4ab7-8a89-24e7c1366bb0
 
 Укажите версию iOS, Spotify и AntiCensor, способ установки, ссылку на проблемный трек (если применимо) и описание ошибки. Не публикуйте сертификаты, пароли и данные аккаунта.
 
+## English overview
+
+**EeveeAntiCensor — Spotify AntiCensor for iOS (iPhone).**
+
+EeveeAntiCensor is an iOS tweak based on EeveeSpotifyReincarnated that automatically replaces censored Spotify tracks with matching uncensored recordings from community catalogs during playback. It synchronizes the recordings and keeps playback controls in Spotify. If no suitable recording is available or synchronization fails, Spotify audio continues playing.
+
+- Compatibility: iOS 16.1+, Spotify 9.2.2, Eevee 7.5.1 included. No jailbreak required.
+- Installation: use the appropriate prebuilt IPA for your signing method (Patched for Feather with a certificate, regular IPA for SideStore), or inject the `.deb` into a clean compatible IPA using Feather.
+- Setup: Spotify Settings → Eevee → AntiCensor. Load the catalog, enable automatic replacement, disable crossfade and use 1× playback speed.
+- Red E indicates a matching recording; green E in the mini-player indicates active replacement.
+
+[IPA announcements and builds](https://t.me/EeveeAntiCensor) · [Tweak releases (.deb)](https://github.com/Roylax1337/EeveeAntiCensor/releases/latest) · [Installation guide (Russian)](docs/INSTALL.md) · [Support](https://t.me/EeveeAntiCensorChat)
+
 ## Разработка и источники
 
-[Как работает подмена и что в разработке](docs/FEATURES.md) · [Сборка из исходников](docs/BUILD.md) · [GitHub Actions](https://github.com/Roylax1337/EeveeAntiCensor/actions/workflows/feather.yml)
+[Сборка из исходников](docs/BUILD.md) · [GitHub Actions](https://github.com/Roylax1337/EeveeAntiCensor/actions/workflows/feather.yml)
+
+<details>
+<summary><b>Как работает поиск и синхронизация</b></summary>
+
+Сначала проверяется Spotify ID. Если точного соответствия нет, сверяются название и исполнители. Поиск охватывает также записи из альбомов F_ckCensor, не имеющие отдельной страницы трека.
+
+Начиная с beta.6 учитываются различия в пробелах, похожие кириллические и латинские буквы и транслитерация имени артиста. Одна опечатка в длинном имени или названии допускается при дополнительной проверке длительности (разница до секунды). В этом случае красная E может появиться после получения данных плеера.
+
+Если подходящих версий несколько, учитываются исполнители и длительность. При неоднозначном результате продолжает играть Spotify. Перед подменой дополнительно сверяется звук. Красная E в альбоме означает, что найдена хотя бы одна замена. Если состав альбома неизвестен, метка может появиться после его открытия или воспроизведения трека.
+
+Источники каталога: AntiCensor Add-ons, FckCensorData и FkCensorData. При частичном обновлении сохраняются предыдущие данные недоступных источников. Нажатие на строку «Каталог» открывает меню источников.
+
+</details>
 
 <details>
 <summary>Проекты и каталоги сообщества</summary>
