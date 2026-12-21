@@ -169,8 +169,9 @@ static NSDictionary *metadata(id track, NSNumber *duration) {
     NSString *title = nameValue(field(track, @"trackTitle")) ?: nameValue(field(track, @"name")) ?:
                       nameValue(field(track, @"title")) ?: nameValue(meta[@"name"]) ?: nameValue(meta[@"title"]);
     if (!title) return nil;
-    NSMutableArray *artists = [NSMutableArray array];
+    NSMutableOrderedSet *artists = [NSMutableOrderedSet orderedSet];
     id list = field(track, @"artists");
+    if (![list isKindOfClass:NSArray.class] || ![list count]) list = meta[@"artists"];
     if ([list isKindOfClass:NSArray.class]) {
         for (id artist in list) {
             NSString *name = nameValue(artist) ?: nameValue(field(artist, @"name"));
@@ -181,6 +182,15 @@ static NSDictionary *metadata(id track, NSNumber *duration) {
     NSString *primary = nameValue(field(track, @"artistName")) ?: nameValue(meta[@"artist_name"]) ?:
                         nameValue(field(track, @"artistTitle")) ?: nameValue(field(track, @"artist"));
     if (primary) [artists addObject:primary];
+    // Spotify can expose only the lead in artistName, with remaining artists
+    // stored separately in the metadata for the exact same track.
+    NSString *credit = nameValue(meta[@"artist_name"]);
+    if (credit) [artists addObject:credit];
+    for (unsigned i = 1; i < 16 && artists.count < 16; ++i) {
+        NSString *guest = nameValue(meta[[NSString stringWithFormat:@"artist_name:%u", i]]);
+        if (!guest) break;
+        [artists addObject:guest];
+    }
     if (!artists.count) return nil;
     double ms = number(track, @"durationMs").doubleValue;
     if (!ms) {
@@ -194,7 +204,7 @@ static NSDictionary *metadata(id track, NSNumber *duration) {
                       nameValue(field(release, @"name")) ?: nameValue(field(release, @"title"));
     id uri = meta[@"album_uri"] ?: field(track, @"albumURI") ?: field(release, @"URI") ?: field(release, @"uri");
     NSString *albumID = EACAlbumID([uri isKindOfClass:NSURL.class] ? [uri absoluteString] : nameValue(uri));
-    return @{@"title":title, @"artists":[artists copy], @"durationMS":@(ms),
+    return @{@"title":title, @"artists":artists.array, @"durationMS":@(ms),
              @"album":album ?: @"", @"albumID":albumID ?: @"",
              @"albumArtist":nameValue(meta[@"album_artist_name"]) ?: primary ?: artists.firstObject};
 }
@@ -238,9 +248,10 @@ static NSURL *lookup(NSString *key, NSDictionary *info) {
     return [catalog lookup:key title:info[@"title"] artists:info[@"artists"] durationMS:[info[@"durationMS"] doubleValue]];
 }
 
-static void displayMatch(NSString *sid, NSDictionary *info) {
+static void displayResult(NSString *sid, NSDictionary *info, NSURL *source) {
     EACCatalog *index = catalog;
-    dispatch_async(dispatch_get_main_queue(), ^{ EACDisplayMatch(index, sid, info); });
+    if (!index) return;
+    dispatch_async(dispatch_get_main_queue(), ^{ EACDisplayResult(index, sid, info, source); });
 }
 
 // A title may arrive after the ID, including for exclusions from beta 1.
@@ -258,8 +269,8 @@ static void updateLinks(void) {
     NSURL *next = lookup(upcoming, upcomingInfo);
     // Availability is independent of permission to use this source.
     currentAvailable = now != nil;
-    if (now && current) displayMatch(current, currentInfo);
-    if (next && upcoming && ![current isEqual:upcoming]) displayMatch(upcoming, upcomingInfo);
+    if (current && (now || currentInfo)) displayResult(current, currentInfo, now);
+    if (next && upcoming && ![current isEqual:upcoming]) displayResult(upcoming, upcomingInfo, next);
     if (current && [excludedIDs containsObject:current]) now = nil;
     if (upcoming && [excludedIDs containsObject:upcoming]) next = nil;
     if (currentLink && ![currentLink isEqual:now]) {
@@ -507,7 +518,7 @@ static void finishCatalog(EACCatalogResult result) {
 static BOOL saveIndex(NSURL *file, NSArray *rows, NSArray *matches, NSArray *extras,
                       NSDictionary *durations, NSArray *albums, BOOL complete) {
     NSDictionary *snapshot = @{@"rows":rows, @"matches":matches, @"extras":extras,
-                               @"durations":durations, @"albums":albums, @"schema":@4,
+                               @"durations":durations, @"albums":albums, @"schema":@5,
                                @"updated":@(complete ? NSDate.date.timeIntervalSince1970 : 0)};
     NSData *data = [NSJSONSerialization dataWithJSONObject:snapshot options:0 error:nil];
     return [data writeToURL:file atomically:YES];
@@ -588,7 +599,7 @@ static void loadCatalog(EACCatalogCompletion manual) {
         publish(local);
         double age = NSDate.date.timeIntervalSince1970 - [number(cache, @"updated") doubleValue];
         // Keep the old snapshot usable offline, but fetch album membership on upgrade.
-        if ([cache[@"schema"] isEqual:@4] && durations.count && local.pairCount > 1 &&
+        if ([cache[@"schema"] isEqual:@5] && durations.count && local.pairCount > 1 &&
             age >= 0 && age < 12*3600) return;
     }
     catalogWaiters = [NSMutableArray array];
@@ -971,8 +982,10 @@ void EACObserveState(id state) {
             if (tag != atomic_load(&generation)) return;
             activeTag = tag;
             BOOL switched = ![key isEqual:current];
-            if (switched || (info && ![currentInfo isEqual:info])) {
-                currentInfo = info ?: ([key isEqual:upcoming] ? upcomingInfo : nil);
+            NSDictionary *snapshot = EACTrackInfo(key, info, switched ? upcoming : current,
+                                                  switched ? upcomingInfo : currentInfo);
+            if (switched || (snapshot != currentInfo && ![currentInfo isEqual:snapshot])) {
+                currentInfo = snapshot;
                 current = key;
                 updateLinks();
             }
@@ -1004,8 +1017,8 @@ void EACQueueChanged(id queue) {
     dispatch_async(work, ^{
         if (revision != atomic_load(&queueRevision)) return;
         upcomingRevision = revision;
+        upcomingInfo = EACTrackInfo(key, info, upcoming, upcomingInfo);
         upcoming = key;
-        upcomingInfo = info;
         updateLinks();
         if (![current isEqual:key]) prepare(key);
     });

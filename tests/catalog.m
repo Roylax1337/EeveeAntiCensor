@@ -321,9 +321,106 @@ static void checkReleaseRows(void) {
     assert([example hasAlbum:nil title:@"Ангельское True" artist:@"Slava KPSS"]);
 }
 
+static void checkJointCredits(void) {
+    NSMutableDictionary *song = [row(@"48592062", @"Цепи", @"Скриптонит") mutableCopy];
+    [song setObject:@[@"Скриптонит", @"104"] forKey:@"a"];
+    EACCatalog *c = [[EACCatalog alloc] initWithRows:@[song] matches:nil durations:@{@"48592062":@207206}];
+    NSURL *url = [c lookup:unknown title:@"Цепи" artists:@[@"Скриптонит"]];
+    assert([url.lastPathComponent isEqual:@"48592062"]);
+    for (NSString *credit in @[@"Skryptonite", @"Skriptonit", @"Scriptonite", @"Skryptonite,104",
+                               @"Skryptonite, 104", @"Skryptonite & 104", @"Skryptonite feat. 104",
+                               @"Skryptonite;104", @"Skryptonite、104"]) {
+        assert([[c lookup:unknown title:@"Цепи" artists:@[credit] durationMS:207000] isEqual:url]);
+        assert(([[c matchRow:nil lines:@[@"Цепи", credit]] isEqual:url]));
+    }
+    assert(![c lookup:unknown title:@"Цепи" artists:@[@"Other, 104"]]);
+    assert(![c matchRow:nil lines:@[@"Цепи • Other, 104"]]);
+    assert([[c lookup:unknown title:@"Цепи" artists:@[@"104, Skryptonite"]] isEqual:url]);
+    NSDictionary *shortInfo = @{@"title":@"Цепи", @"artists":@[@"Skryptonite"], @"durationMS":@207000};
+    NSDictionary *queueInfo = @{@"title":@"Цепи", @"artists":@[@"Скриптонит", @"104"]};
+    NSDictionary *supplemented = EACTrackInfo(known, shortInfo, known, queueInfo);
+    assert([[supplemented objectForKey:@"artists"] count] == 2);
+    assert([[supplemented objectForKey:@"durationMS"] isEqual:@207000]);
+    assert(EACTrackInfo(known, shortInfo, unknown, queueInfo) == shortInfo);
+    assert(EACTrackInfo(known, nil, known, queueInfo) == queueInfo);
+    assert(!EACTrackInfo(known, nil, unknown, queueInfo));
+    NSDictionary *different = @{@"title":@"Цепи", @"artists":@[@"Other", @"104"]};
+    assert(EACTrackInfo(known, shortInfo, known, different) == shortInfo);
+    NSDictionary *otherVersion = @{@"title":@"Цепи (Live)", @"artists":@[@"Skryptonite", @"104"]};
+    assert(EACTrackInfo(known, shortInfo, known, otherVersion) == shortInfo);
+    assert(![c lookup:unknown title:@"Цепи" artists:@[@"Gruppa Skryptonite"]]);
+    assert(![c lookup:unknown title:@"Цепи (Live)" artists:@[@"Skryptonite"]]);
+    assert(![c lookup:unknown title:@"Цепи" artists:@[@"Skryptonite"] durationMS:221000]);
+    assert([c recordPlayback:unknown source:url]);
+    assert([c matchRow:unknown lines:@[]]);
+    assert([c recordPlayback:unknown source:nil]);
+    assert(![c matchRow:unknown lines:@[@"Цепи • Skryptonite, 104"]]);
+    assert([c matchRow:known lines:@[@"Цепи • Skryptonite, 104"]]);
+    assert([c recordPlayback:unknown source:url]);
+    assert([c matchRow:unknown lines:@[]]);
+
+    NSMutableDictionary *guest = [row(@"2", @"Песня", @"Гость") mutableCopy];
+    [guest setObject:@[@"Гость", @"Артист"] forKey:@"a"];
+    c = [[EACCatalog alloc] initWithRows:@[row(@"1", @"Песня", @"Артист"), guest] matches:nil];
+    assert([[[c lookup:unknown title:@"Песня" artists:@[@"Артист"]] lastPathComponent] isEqual:@"1"]);
+    assert([[[c matchRow:nil lines:@[@"Песня, Explicit, Артист"]] lastPathComponent] isEqual:@"1"]);
+    assert([[[c lookup:unknown title:@"Песня" artists:@[@"Гость,Артист"]] lastPathComponent] isEqual:@"2"]);
+    c = [[EACCatalog alloc] initWithRows:@[row(@"1", @"Песня", @"A & B"), row(@"2", @"Песня", @"A")] matches:nil];
+    assert([[[c lookup:unknown title:@"Песня" artists:@[@"A & B"]] lastPathComponent] isEqual:@"1"]);
+    assert([[[c matchRow:nil lines:@[@"Песня • A & B"]] lastPathComponent] isEqual:@"1"]);
+}
+
+static void checkDesktopEditions(void) {
+    NSMutableDictionary *slow = [row(@"2", @"Ангел", @"Юпи") mutableCopy];
+    [slow setObject:@[@"slowed"] forKey:@"v"];
+    NSMutableDictionary *fast = [row(@"3", @"Ангел", @"Юпи") mutableCopy];
+    [fast setObject:@[@"sped up"] forKey:@"v"];
+    NSArray *rows = @[row(@"1", @"Ангел", @"Юпи"), slow, fast];
+    NSDictionary *pair = @{@"spotify_id":known, @"yandex_id":@"2", @"status":@"verified_review",
+                           @"spotify_title":@"Ангел", @"artists":@[@"Юпи"]};
+    EACCatalog *c = [[EACCatalog alloc] initWithRows:rows matches:@[pair]];
+    assert([[[c lookup:known title:@"Ангел" artists:@[@"Юпи"]] lastPathComponent] isEqual:@"2"]);
+    assert([[[c lookup:unknown title:@"Ангел" artists:@[@"Юпи"]] lastPathComponent] isEqual:@"1"]);
+    assert([[[c matchRow:nil lines:@[@"Ангел • Юпи"]] lastPathComponent] isEqual:@"1"]);
+    assert([[[c lookup:unknown title:@"Ангел (Slowed)" artists:@[@"Юпи"]] lastPathComponent] isEqual:@"2"]);
+    assert([[[c matchRow:nil lines:@[@"Ангел - Sped Up • Юпи"]] lastPathComponent] isEqual:@"3"]);
+    assert(![c lookup:unknown title:@"Ангел (Remix)" artists:@[@"Юпи"]]);
+    assert(![c lookup:unknown title:@"Ангел (feat. Band Remix)" artists:@[@"Юпи"]]);
+    assert([[[c lookup:unknown title:@"Ангел (feat. Guest) - Slowed" artists:@[@"Юпи"]] lastPathComponent] isEqual:@"2"]);
+    assert([[[c lookup:unknown title:@"Ангел (Slowed) [ft. Guest]" artists:@[@"Юпи"]] lastPathComponent] isEqual:@"2"]);
+    assert(![c matchRow:nil lines:@[@"Ангел — Live • Юпи"]]);
+    assert([[[c matchRow:nil lines:@[@"Ангел — Slowed • Юпи"]] lastPathComponent] isEqual:@"2"]);
+    c = [[EACCatalog alloc] initWithRows:@[slow] matches:nil];
+    assert(![c lookup:unknown title:@"Ангел" artists:@[@"Юпи"]]);
+    assert(![c lookup:unknown title:@"Ан*л" artists:@[@"Юпи"]]);
+    assert(![c matchRow:nil lines:@[@"Ангел • Юпи"]]);
+    for (NSString *marker in @[@"remix", @"acoustic", @"instrumental", @"radio edit", @"demo",
+                                @"live", @"remaster", @"karaoke", @"cover", @"extended", @"edit"]) {
+        NSMutableDictionary *version = [row(@"42", @"Song", @"Artist") mutableCopy];
+        [version setObject:@[marker] forKey:@"v"];
+        c = [[EACCatalog alloc] initWithRows:@[version] matches:nil];
+        assert(![c lookup:unknown title:@"Song" artists:@[@"Artist"]]);
+        NSString *title = [NSString stringWithFormat:@"Song - %@", marker];
+        assert([c lookup:unknown title:title artists:@[@"Artist"]]);
+        assert(([c matchRow:nil lines:@[title, @"Artist"]]));
+    }
+    NSDictionary *piano = @{@"spotify_id":known, @"yandex_id":@"2", @"status":@"verified_review",
+                            @"spotify_title":@"Song - Piano", @"artists":@[@"Artist"]};
+    c = [[EACCatalog alloc] initWithRows:@[row(@"1", @"Song", @"Artist"), row(@"2", @"Song", @"Artist")]
+                                matches:@[piano]];
+    assert([[[c lookup:unknown title:@"Song" artists:@[@"Artist"]] lastPathComponent] isEqual:@"1"]);
+    assert([[[c lookup:unknown title:@"Song (Piano)" artists:@[@"Artist"]] lastPathComponent] isEqual:@"2"]);
+    NSDictionary *conflict = @{@"spotify_id":known, @"yandex_id":@"1", @"status":@"verified_review"};
+    c = [[EACCatalog alloc] initWithRows:rows matches:@[pair, conflict]];
+    assert(![c lookup:known title:@"Ангел" artists:@[@"Юпи"]]);
+    assert(![c matchRow:known lines:@[@"Ангел • Юпи"]]);
+}
+
 int main(void) {
     @autoreleasepool {
         checkLookup();
+        checkJointCredits();
+        checkDesktopEditions();
         checkReleaseRows();
         checkReviewedVersions();
         checkTrackRow();

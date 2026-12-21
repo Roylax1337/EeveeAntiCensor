@@ -99,7 +99,7 @@ python3 tests/render.py .build/staged
 
 Для отдельной проверки поиска на macOS доступна команда `clang -fobjc-arc -framework Foundation -I Sources Sources/EACCatalog.m tests/catalog.m -o .build/catalog-test && .build/catalog-test`.
 
-Проверка отображения на локальном снимке каталога сравнивает поиск для плеера с восемью вариантами текста строки. Для объединённого каталога в папку со снимком также помещаются README.md и list_v2.json из обеих баз с префиксами `Hazzz895-` и `fcensor-data-`. Последний аргумент можно пропустить для проверки только Add-ons.
+Проверка отображения на локальном снимке каталога сравнивает поиск для плеера с восемью вариантами текста строки. Отдельно проверяются подтверждённые и отклонённые Spotify ID, совместные треки с исполнителями в одной строке и написание Skryptonite. Для записей с полем `v` тест восстанавливает пометки версии из каталога Add-ons 1.3.2. Для объединённого каталога в папку со снимком также помещаются README.md и list_v2.json из обеих баз с префиксами `Hazzz895-` и `fcensor-data-`. Последний аргумент можно пропустить для проверки только Add-ons.
 
 ~~~sh
 clang -fobjc-arc -framework Foundation -I Sources Sources/EACCatalog.m tests/rows.m -o .build/rows

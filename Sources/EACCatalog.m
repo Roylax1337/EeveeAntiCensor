@@ -25,6 +25,65 @@ static NSString *normalize(id value) {
     return [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 
+// Add-ons 1.3.2 stores the edition in "v" separately from the base title.
+// Use the same key for the catalog, the queue, playback and visible rows.
+// The separator cannot occur in a normalized title.
+static NSString *edition(NSString *value) {
+    if ([value isEqual:@"rmx"] || [value isEqual:@"ремикс"]) return @"remix";
+    if ([value isEqual:@"unplugged"] || [value isEqual:@"акустика"]) return @"acoustic";
+    if ([value isEqual:@"speed up"] || [value isEqual:@"spedup"]) return @"sped up";
+    if ([value isEqual:@"remastered"] || [value isEqual:@"ремастер"] ||
+        [value isEqual:@"ремастеринг"] || [value isEqual:@"ремастиринг"]) return @"remaster";
+    if ([value isEqual:@"лайв"]) return @"live";
+    if ([value isEqual:@"демо"]) return @"demo";
+    if ([value isEqual:@"инструментал"]) return @"instrumental";
+    if ([value isEqual:@"кавер"]) return @"cover";
+    if ([value isEqual:@"пиано"]) return @"piano";
+    for (NSString *tag in @[@"remix", @"live", @"acoustic", @"instrumental", @"karaoke", @"cover",
+                            @"radio edit", @"remaster", @"sped up", @"slowed", @"extended", @"demo",
+                            @"edit", @"piano"]) {
+        if ([value isEqual:tag]) return tag;
+    }
+    return nil;
+}
+
+static NSString *trackName(NSString *raw, NSArray *markers) {
+    if (!text(raw).length || raw.length > 512) return @"";
+    if (markers && (![markers isKindOfClass:NSArray.class] || markers.count > 16)) return @"";
+    NSMutableSet *tags = [NSMutableSet set];
+    NSString *base = raw;
+    // Keep unrecognized suffixes (including named mixes) in the title.
+    for (unsigned i = 0; i < 4; ++i) {
+        if (![base hasSuffix:@")"] && ![base hasSuffix:@"]"] &&
+            ![base containsString:@" - "] && ![base containsString:@" – "] &&
+            ![base containsString:@" — "]) break;
+        NSRange tail = [base rangeOfString:@"(?:\\s*\\([^()]+\\)|\\s*\\[[^\\[\\]]+\\]|\\s+[-–—]\\s+[^()\\[\\]–—-]+)\\s*$"
+                                  options:NSRegularExpressionSearch];
+        if (tail.location == NSNotFound || !tail.location) break;
+        NSString *suffix = normalize([base substringFromIndex:tail.location]);
+        NSString *tag = edition(suffix);
+        if (!tag) break;
+        [tags addObject:tag];
+        base = [base substringToIndex:tail.location];
+    }
+    NSString *name = normalize(base);
+    if (!name.length) return @"";
+    for (id marker in markers) {
+        NSString *word = normalize(marker);
+        NSString *tag = edition(word);
+        if (!tag) return @""; // Unknown editions still work by verified Spotify ID.
+        // VM in the desktop index also labels literal titles like "You Only Live Once".
+        NSString *padded = [NSString stringWithFormat:@" %@ ", name];
+        if ([padded containsString:[NSString stringWithFormat:@" %@ ", word]] ||
+            ([tag isEqual:@"acoustic"] && [padded containsString:@" unplugged "])) continue;
+        [tags addObject:tag];
+    }
+    if (!tags.count) return name;
+    if ([tags containsObject:@"radio edit"]) [tags removeObject:@"edit"];
+    NSArray *ordered = [tags.allObjects sortedArrayUsingSelector:@selector(compare:)];
+    return [name stringByAppendingFormat:@"|%@", [ordered componentsJoinedByString:@"|"]];
+}
+
 // Keep original spellings for exact matches. Only correct lookalike
 // characters inside mixed-script words, in the direction of the majority.
 static NSString *compact(NSString *name) {
@@ -59,6 +118,10 @@ static NSString *compact(NSString *name) {
 static NSString *artistKey(NSString *name) {
     NSString *key = compact(name);
     if (key.length < 3) return key;
+    // Only whole stage names. Never rewrite a substring in a different band.
+    if ([key isEqual:@"skryptonite"] || [key isEqual:@"scriptonite"]) return @"skriptonit";
+    if ([key isEqual:@"allj"] || [key isEqual:@"eldzhey"]) return @"eldzhei";
+    if ([key isEqual:@"poshlayamolly"]) return @"poshlayamolli";
     static NSString *const letters[] = {
         @"a", @"b", @"v", @"g", @"d", @"e", @"zh", @"z", @"i", @"i", @"k", @"l",
         @"m", @"n", @"o", @"p", @"r", @"s", @"t", @"u", @"f", @"kh", @"ts", @"ch",
@@ -86,6 +149,47 @@ static NSSet *artistKeys(NSSet *names) {
         if (key.length) [keys addObject:key];
     }
     return keys;
+}
+
+// The same credits may arrive as a list, a single artistName, or a label
+// with no space after a comma. Keep the whole group name as a literal too.
+static NSArray *creditParts(NSString *credit) {
+    if (!text(credit).length || credit.length > 512) return @[];
+    NSString *value = [credit stringByReplacingOccurrencesOfString:@"&amp;" withString:@"&"];
+    if ([value containsString:@"&"] || [value rangeOfString:@"feat" options:NSCaseInsensitiveSearch].length ||
+        [value rangeOfString:@"ft" options:NSCaseInsensitiveSearch].length) {
+        value = [value stringByReplacingOccurrencesOfString:@"(?i)\\s+(?:feat\\.?|ft\\.?|&)\\s+"
+                                               withString:@"," options:NSRegularExpressionSearch
+                                                    range:NSMakeRange(0, value.length)];
+    }
+    NSArray *parts = [value componentsSeparatedByCharactersInSet:
+                         [NSCharacterSet characterSetWithCharactersInString:@",;、，"]];
+    return parts.count <= 16 ? parts : @[];
+}
+
+// A queue entry can be richer than the subsequent player callback. Only
+// combine snapshots of the same Spotify ID, title, lead and compatible length.
+NSDictionary *EACTrackInfo(NSString *sid, NSDictionary *fresh, NSString *oldID, NSDictionary *prior) {
+    if (!sid || ![sid isEqual:oldID] || !prior) return fresh;
+    if (!fresh || [fresh isEqual:prior]) return prior;
+    if (![[fresh objectForKey:@"title"] isEqual:[prior objectForKey:@"title"]]) return fresh;
+    double ms = [[fresh objectForKey:@"durationMS"] doubleValue];
+    double oldMS = [[prior objectForKey:@"durationMS"] doubleValue];
+    if (ms > 0 && oldMS > 0 && fabs(ms - oldMS) > 2000) return fresh;
+    NSArray *artists = array([fresh objectForKey:@"artists"]);
+    NSArray *earlier = array([prior objectForKey:@"artists"]);
+    NSArray *currentParts = creditParts(artists.firstObject);
+    NSArray *oldParts = creditParts(earlier.firstObject);
+    BOOL enrich = artists.count == 1 && currentParts.count == 1 &&
+                  (earlier.count > 1 || oldParts.count > 1);
+    if (!enrich && (ms || !oldMS)) return fresh;
+    NSString *lead = artistKey(normalize(currentParts.firstObject));
+    NSString *oldLead = artistKey(normalize(oldParts.firstObject));
+    if (!lead.length || ![lead isEqual:oldLead]) return fresh;
+    NSMutableDictionary *merged = [fresh mutableCopy];
+    if (!ms && oldMS) [merged setObject:[prior objectForKey:@"durationMS"] forKey:@"durationMS"];
+    if (enrich) [merged setObject:earlier forKey:@"artists"];
+    return merged;
 }
 
 // One insertion, deletion, substitution or adjacent transposition in a long
@@ -166,16 +270,34 @@ static NSCharacterSet *rowControls(void) {
     NSMutableDictionary *artists = [NSMutableDictionary dictionary];
     NSMutableDictionary *spellings = [NSMutableDictionary dictionary];
     NSMutableDictionary *ids = [NSMutableDictionary dictionary];
+    NSMutableDictionary *editions = [NSMutableDictionary dictionary];
+    // Some editions (e.g. Piano) exist only in the reviewed Spotify title.
+    // Infer a suffix only if all confirmations for this source agree.
+    NSMutableDictionary *reviewed = [NSMutableDictionary dictionary];
+    for (id pair in array(matches)) {
+        if (![pair isKindOfClass:NSDictionary.class] || !confirmed(pair) ||
+            text([pair objectForKey:@"spotify_id"]).length != 22) continue;
+        NSString *key = text([pair objectForKey:@"yandex_id"]);
+        NSString *title = trackName([pair objectForKey:@"spotify_title"], nil);
+        NSString *prior = [reviewed objectForKey:key];
+        [reviewed setObject:prior && ![prior isEqual:title] ? @"" : title forKey:key];
+    }
     for (id row in array(rows)) @autoreleasepool {
         if (![row isKindOfClass:NSDictionary.class]) continue;
         NSString *key = text([row objectForKey:@"id"]), *link = text([row objectForKey:@"url"]);
         if ([links objectForKey:key] || !validLink(key, link)) continue;
-        NSString *name = normalize([row objectForKey:@"t"]);
-        NSMutableSet *names = [NSMutableSet set];
+        NSString *name = trackName([row objectForKey:@"t"], [row objectForKey:@"v"]);
+        NSString *verified = [reviewed objectForKey:key];
+        if (name.length && [verified hasPrefix:[name stringByAppendingString:@"|"]]) name = verified;
+        NSRange separator = [name rangeOfString:@"|"];
+        if (separator.location != NSNotFound)
+            [editions setObject:[name substringFromIndex:separator.location] forKey:key];
+        NSMutableOrderedSet *ordered = [NSMutableOrderedSet orderedSet];
         for (id artist in array([row objectForKey:@"a"])) {
             NSString *normalized = normalize(artist);
-            if (normalized.length) [names addObject:normalized];
+            if (normalized.length) [ordered addObject:normalized];
         }
+        NSSet *names = [NSSet setWithArray:ordered.array];
         NSURL *url = [NSURL URLWithString:link];
         if (!url) continue;
         [links setObject:url forKey:key];
@@ -183,7 +305,8 @@ static NSCharacterSet *rowControls(void) {
         NSString *keyTitle = compact(name);
         BOOL fallback = [[row objectForKey:@"fallback"] isEqual:@(YES)];
         NSDictionary *entry = @{@"title":name, @"artists":names, @"url":url, @"compact":keyTitle,
-                                @"credits":artistKeys(names), @"fallback":@(fallback)};
+                                @"credits":artistKeys(names), @"primary":artistKey(ordered.firstObject),
+                                @"fallback":@(fallback)};
         add(fallback ? extras : titles, name, entry);
         add(spellings, keyTitle, entry);
         for (NSString *artist in names) add(artists, artist, entry);
@@ -201,7 +324,7 @@ static NSCharacterSet *rowControls(void) {
         if ([[pair objectForKey:@"status"] isEqual:@"Не совпадает"]) {
             // A rejected ID must not fall back to the remix under the same title.
             [rejected addObject:sid];
-            NSString *title = normalize([pair objectForKey:@"spotify_title"]);
+            NSString *title = trackName([pair objectForKey:@"spotify_title"], nil);
             if (!title.length) continue;
             NSMutableSet *names = [rejectedTitles objectForKey:title] ?: [NSMutableSet set];
             for (id artist in array([pair objectForKey:@"artists"])) {
@@ -209,8 +332,10 @@ static NSCharacterSet *rowControls(void) {
                 if (name.length) [names addObject:name];
             }
             [rejectedTitles setObject:names forKey:title];
-        } else if (url && confirmed(pair) && ![ids objectForKey:sid]) {
-            [ids setObject:url forKey:sid];
+        } else if (url && confirmed(pair)) {
+            NSURL *prior = [ids objectForKey:sid];
+            if (prior && ![prior isEqual:url]) [rejected addObject:sid];
+            else [ids setObject:url forKey:sid];
         }
     }
     // Public Spotify metadata uses "Slava KPSS". Support compact rows with
@@ -228,6 +353,7 @@ static NSCharacterSet *rowControls(void) {
     for (NSString *title in rejectedTitles) [blocked addObject:compact(title)];
     _rejectedSpellings = [blocked copy];
     _spellingTitles = [spellings copy];
+    _editionByID = [editions copy];
     _rejectedIDs = [rejected copy];
     _rejectedTitles = [rejectedTitles copy];
     _count = links.count;
@@ -269,6 +395,11 @@ static NSCharacterSet *rowControls(void) {
         }
         [self rememberRow:key title:[pair objectForKey:@"spotify_title"] artists:[pair objectForKey:@"artists"]];
     }
+    // A verified alias can veto an incompatible text match but must never
+    // authorize a replacement for a different ID. UI additions stay private.
+    NSMutableDictionary *snapshot = [NSMutableDictionary dictionary];
+    for (NSString *name in _rowTitles) [snapshot setObject:[[_rowTitles objectForKey:name] copy] forKey:name];
+    _reviewedTitles = [snapshot copy];
     _displayNames = [displayNames copy];
     _sourceIDs = [NSSet setWithArray:links.allKeys];
     _albumIDs = [NSMutableSet set];
@@ -341,13 +472,23 @@ static NSArray *albumKey(NSString *title, NSString *artist) {
     return [self lookupTitle:title artists:artists useRowNames:NO durationMS:duration];
 }
 
+// A shared guest alone must not join two collaborations with different
+// leads. Spotify sometimes swaps the order or only supplies one credit.
+static BOOL compatibleArtists(NSDictionary *entry, NSString *lead, NSSet *names) {
+    NSSet *credits = [entry objectForKey:@"credits"];
+    return !lead.length || credits.count < 2 || [credits containsObject:lead] ||
+           [artistKeys(names) containsObject:[entry objectForKey:@"primary"]];
+}
+
 // Ties between different recordings need independent evidence. One shared
 // artist or two almost identical durations are not enough to pick a version.
-- (NSURL *)resolve:(NSArray *)entries artists:(NSSet *)names durationMS:(double)duration found:(BOOL *)found {
+- (NSURL *)resolve:(NSArray *)entries artists:(NSSet *)names primary:(NSString *)primary
+        durationMS:(double)duration found:(BOOL *)found {
     NSURL *first = nil;
     BOOL tied = NO;
     for (NSDictionary *entry in entries) {
         if (![names intersectsSet:[entry objectForKey:@"artists"]]) continue;
+        if (!compatibleArtists(entry, primary, names)) continue;
         NSURL *candidate = [entry objectForKey:@"url"];
         if (first && ![first isEqual:candidate]) { tied = YES; break; }
         first = candidate;
@@ -355,12 +496,17 @@ static NSArray *albumKey(NSString *title, NSString *artist) {
     *found = first != nil;
     if (!tied) return first;
 
-    NSURL *byCredits = nil, *byTime = nil;
-    BOOL creditTie = NO, timeUnclear = !isfinite(duration) || duration <= 0;
+    NSURL *byCredits = nil, *byTime = nil, *byLead = nil;
+    BOOL leadTie = NO, creditTie = NO, timeUnclear = !isfinite(duration) || duration <= 0;
     for (NSDictionary *entry in entries) {
         NSSet *credits = [entry objectForKey:@"artists"];
         if (![names intersectsSet:credits]) continue;
+        if (!compatibleArtists(entry, primary, names)) continue;
         NSURL *candidate = [entry objectForKey:@"url"];
+        if (primary.length && [primary isEqual:[entry objectForKey:@"primary"]]) {
+            if (byLead && ![byLead isEqual:candidate]) leadTie = YES;
+            byLead = candidate;
+        }
         if (credits.count >= 2 && [credits isSubsetOfSet:names]) {
             if (byCredits && ![byCredits isEqual:candidate]) creditTie = YES;
             byCredits = candidate;
@@ -379,21 +525,25 @@ static NSArray *albumKey(NSString *title, NSString *artist) {
     }
     if (creditTie) byCredits = nil;
     if (timeUnclear) byTime = nil;
+    if (leadTie) byLead = nil;
     if (byCredits && byTime && ![byCredits isEqual:byTime]) return nil;
-    return byCredits ?: byTime;
+    NSURL *result = byCredits ?: byTime;
+    if (byLead && result && ![byLead isEqual:result]) return nil;
+    return result ?: byLead;
 }
 
 // Only try alternate spellings after all normal lookups have missed.
 // Even a perfect duration cannot break a tie between approximate matches.
 - (NSURL *)alternateTitle:(NSString *)name compact:(NSString *)key artists:(NSSet *)names
-               durationMS:(double)duration {
+                  primary:(NSString *)primary durationMS:(double)duration {
     if (!key.length || [_rejectedSpellings containsObject:key]) return nil;
     NSArray *entries = [_spellingTitles objectForKey:key];
     NSSet *credits = entries.count ? artistKeys(names) : nil;
     NSURL *result = nil;
     for (NSDictionary *entry in entries) {
         if (key.length < 5 && ![name isEqual:[entry objectForKey:@"title"]]) continue;
-        if (![credits intersectsSet:[entry objectForKey:@"credits"]]) continue;
+        if (![credits intersectsSet:[entry objectForKey:@"credits"]] ||
+            !compatibleArtists(entry, primary, names)) continue;
         NSURL *candidate = [entry objectForKey:@"url"];
         if (result && ![result isEqual:candidate]) return nil;
         result = candidate;
@@ -408,11 +558,13 @@ static NSArray *albumKey(NSString *title, NSString *artist) {
     // True typing errors require an exact second field and independent
     // duration evidence. These lookups run on the player worker, never
     // during scrolling or on the audio thread.
+    if ([name containsString:@"|"]) return nil;
     if (key.length >= 7) {
         for (NSString *artist in names) {
             for (NSDictionary *entry in [_byArtist objectForKey:artist]) {
+                if (!compatibleArtists(entry, primary, names)) continue;
                 NSString *other = [entry objectForKey:@"compact"];
-                if (!oneTypo(key, other)) continue;
+                if ([other containsString:@"|"] || !oneTypo(key, other)) continue;
                 // Do not turn a separate suffix or edition into a typo.
                 if (!oneTypo(name, [entry objectForKey:@"title"])) continue;
                 if ([_rejectedSpellings containsObject:other]) return nil;
@@ -442,7 +594,7 @@ static NSArray *albumKey(NSString *title, NSString *artist) {
 
 - (NSURL *)lookupTitle:(NSString *)title artists:(NSArray *)artists useRowNames:(BOOL)useRowNames
             durationMS:(double)duration {
-    NSString *name = normalize(title);
+    NSString *name = trackName(title, nil);
     if (!name.length) return nil;
     NSArray *entries = [_byTitle objectForKey:name];
     NSArray *aliases = useRowNames ? [_rowTitles objectForKey:name] : nil;
@@ -454,11 +606,16 @@ static NSArray *albumKey(NSString *title, NSString *artist) {
         // Spotify can include an artist credit in the title. Never strip
         // live/remix labels or weaken a reviewed rejection. Try only once.
         if ([_rejectedTitles objectForKey:name]) return nil;
-        NSRange credit = [title rangeOfString:@"(?i)\\s+[\\[(](?:feat|ft)\\.?\\s+[^\\])]+[\\])]$"
-                                     options:NSRegularExpressionSearch];
+        NSString *pattern = @"(?i)\\s+[\\[(](?:feat|ft)\\.?\\s+[^\\[\\]()]+[\\])]";
+        NSRange credit = [title rangeOfString:pattern options:NSRegularExpressionSearch];
         if (credit.location != NSNotFound) {
-            NSString *base = [title substringToIndex:credit.location];
-            if ([base containsString:@"("] || [base containsString:@"["]) return nil;
+            NSString *base = [title stringByReplacingCharactersInRange:credit withString:@""];
+            if ([base rangeOfString:pattern options:NSRegularExpressionSearch].location != NSNotFound) return nil;
+            // Keep the entire version suffix on either side of the guest name.
+            if (NSMaxRange(credit) < title.length && ![trackName(base, nil) containsString:@"|"]) return nil;
+            NSString *guest = [title substringWithRange:credit];
+            if ([guest rangeOfString:@"(?i)\\b(?:remix|rmx|live|acoustic|slowed|remaster(?:ed)?|edit|demo|instrumental)\\b"
+                             options:NSRegularExpressionSearch].location != NSNotFound) return nil;
             return [self lookupTitle:base artists:artists useRowNames:useRowNames durationMS:duration];
         }
     }
@@ -467,36 +624,50 @@ static NSArray *albumKey(NSString *title, NSString *artist) {
         if (![_spellingTitles objectForKey:key] && !(duration > 0 && key.length >= 7)) return nil;
     }
     NSMutableSet *names = [NSMutableSet set];
+    NSMutableSet *literal = [NSMutableSet set];
+    NSString *primary = nil;
     for (id artist in array(artists)) {
         NSString *normalized = normalize(artist);
-        if (normalized.length) [names addObject:normalized];
-    }
-    NSSet *rejected = [_rejectedTitles objectForKey:name];
-    if (!names.count || (rejected && [names intersectsSet:rejected])) return nil;
-    if (aliases.count) entries = entries ? [entries arrayByAddingObjectsFromArray:aliases] : aliases;
-    BOOL found = NO;
-    NSURL *result = [self resolve:entries artists:names durationMS:duration found:&found];
-    if (found) return result;
-    // Some tracks only publish a single comma-separated artistName.
-    // Preserve a literal artist/group match above before trying individual credits.
-    if (!useRowNames && artists.count == 1 && [text(artists.firstObject) containsString:@", "]) {
-        NSArray *parts = [artists.firstObject componentsSeparatedByString:@", "];
-        if (parts.count <= 16) {
-            for (NSString *part in parts) {
-                NSString *artist = normalize(part);
-                if (artist.length) [names addObject:artist];
-            }
-            if (rejected && [names intersectsSet:rejected]) return nil;
-            result = [self resolve:entries artists:names durationMS:duration found:&found];
-            if (found) return result;
+        if (!normalized.length) continue;
+        [literal addObject:normalized];
+        [names addObject:normalized];
+        NSArray *parts = creditParts(artist);
+        for (NSString *part in parts) {
+            NSString *value = parts.count == 1 ? normalized : normalize(part);
+            if (!value.length) continue;
+            if (!primary) primary = artistKey(value);
+            [names addObject:value];
+            if (names.count > 64) return nil;
         }
     }
+    NSSet *rejected = [_rejectedTitles objectForKey:name];
+    if (!names.count || (rejected && [artistKeys(names) intersectsSet:artistKeys(rejected)])) return nil;
+    // On playback a reviewed display alias only participates as a conflict
+    // check. A different regional Spotify ID still needs catalog evidence.
+    NSArray *reviewed = [_reviewedTitles objectForKey:name];
+    if (aliases.count) entries = entries ? [entries arrayByAddingObjectsFromArray:aliases] : aliases;
+    BOOL found = NO;
+    NSURL *result = nil;
+    if (literal.count == 1 && names.count > 1) {
+        result = [self resolve:entries artists:literal primary:artistKey(literal.anyObject)
+                   durationMS:duration found:&found];
+    }
+    if (!found) result = [self resolve:entries artists:names primary:primary durationMS:duration found:&found];
+    if (!useRowNames && reviewed.count) {
+        for (NSDictionary *alias in reviewed) {
+            if (![names intersectsSet:[alias objectForKey:@"artists"]]) continue;
+            if (![[alias objectForKey:@"url"] isEqual:result]) return nil;
+        }
+    }
+    if (found) return result;
     if (masked) {
         NSMutableArray *parts = [NSMutableArray array];
         for (NSString *part in [title componentsSeparatedByString:@"*"]) [parts addObject:normalize(part)];
         for (NSString *artist in names) {
             for (NSDictionary *entry in [_byArtist objectForKey:artist]) {
-                if ([[entry objectForKey:@"fallback"] boolValue] || !fits([entry objectForKey:@"title"], parts)) continue;
+                if (!compatibleArtists(entry, primary, names)) continue;
+                if ([[entry objectForKey:@"fallback"] boolValue] || [[entry objectForKey:@"title"] containsString:@"|"] ||
+                    !fits([entry objectForKey:@"title"], parts)) continue;
                 NSURL *candidate = [entry objectForKey:@"url"];
                 if (result && ![result isEqual:candidate]) return nil;
                 result = candidate;
@@ -504,31 +675,38 @@ static NSArray *albumKey(NSString *title, NSString *artist) {
         }
     }
     if (result) return result;
-    result = [self resolve:extras artists:names durationMS:duration found:&found];
+    result = [self resolve:extras artists:names primary:primary durationMS:duration found:&found];
     if (found || masked) return result;
-    return [self alternateTitle:name compact:key ?: compact(name) artists:names durationMS:duration];
+    return [self alternateTitle:name compact:key ?: compact(name) artists:names primary:primary durationMS:duration];
 }
 
 - (BOOL)rememberRow:(NSString *)spotifyID title:(NSString *)title artists:(NSArray *)artists {
     NSURL *url = [_byID objectForKey:text(spotifyID)];
     if (!url || !text(title).length || !array(artists).count || artists.count > 20) return NO;
-    NSString *name = normalize(title);
+    NSString *name = trackName(title, nil);
     if (!name.length) return NO;
-    NSMutableSet *names = [NSMutableSet set];
+    NSString *editionKey = [_editionByID objectForKey:url.lastPathComponent];
+    if (editionKey) {
+        NSRange split = [name rangeOfString:@"|"];
+        if (split.location == NSNotFound || ![[name substringFromIndex:split.location] isEqual:editionKey]) return NO;
+    }
+    NSMutableOrderedSet *ordered = [NSMutableOrderedSet orderedSet];
     for (id artist in artists) {
         NSString *value = normalize(artist);
-        if (value.length) [names addObject:value];
+        if (value.length) [ordered addObject:value];
     }
-    if (!names.count) return NO;
+    if (!ordered.count) return NO;
+    NSSet *names = [NSSet setWithArray:ordered.array];
     // Only retain names that are missing from the original catalog.
     for (NSDictionary *entry in [_byTitle objectForKey:name]) {
         if ([url isEqual:[entry objectForKey:@"url"]] &&
             [names isSubsetOfSet:[entry objectForKey:@"artists"]]) return NO;
     }
-    NSDictionary *entry = @{@"url":url, @"artists":[names copy]};
+    NSDictionary *entry = @{@"url":url, @"artists":[names copy],
+                            @"primary":artistKey(ordered.firstObject)};
     if ([[_rowTitles objectForKey:name] containsObject:entry]) return NO;
     add(_rowTitles, name, entry);
-    [_learned setObject:@{@"id":url.lastPathComponent, @"title":name, @"artists":names.allObjects}
+    [_learned setObject:@{@"id":url.lastPathComponent, @"title":title, @"artists":ordered.array}
                  forKey:spotifyID];
     return YES;
 }
@@ -536,11 +714,18 @@ static NSArray *albumKey(NSString *title, NSString *artist) {
 // Do not promote a text match to a verified ID in the playback catalog or
 // save listening history. Keep it only for the lifetime of this UI index.
 - (BOOL)observeTrack:(NSString *)spotifyID title:(NSString *)title artists:(NSArray *)artists durationMS:(double)duration {
-    if (text(spotifyID).length != 22 || [_byID objectForKey:spotifyID] ||
-        [_observedIDs objectForKey:spotifyID]) return NO;
     NSURL *url = [self lookup:spotifyID title:title artists:artists durationMS:duration];
-    if (!url || _observedIDs.count >= 4096) return NO;
-    [_observedIDs setObject:url forKey:spotifyID];
+    return url && [self recordPlayback:spotifyID source:url];
+}
+
+- (BOOL)recordPlayback:(NSString *)spotifyID source:(NSURL *)url {
+    if (text(spotifyID).length != 22 || [_byID objectForKey:spotifyID] ||
+        [_rejectedIDs containsObject:spotifyID]) return NO;
+    id prior = [_observedIDs objectForKey:spotifyID];
+    id result = url ?: NSNull.null;
+    if ([prior isEqual:result]) return NO;
+    if (!prior && _observedIDs.count >= 4096) [_observedIDs removeAllObjects];
+    [_observedIDs setObject:result forKey:spotifyID];
     return YES;
 }
 
@@ -561,8 +746,8 @@ static NSArray *albumKey(NSString *title, NSString *artist) {
     if (spotifyID && [_rejectedIDs containsObject:spotifyID]) return nil;
     NSURL *direct = text(spotifyID).length == 22 ? [_byID objectForKey:spotifyID] : nil;
     if (direct) return direct;
-    NSURL *seen = spotifyID ? [_observedIDs objectForKey:spotifyID] : nil;
-    if (seen) return seen;
+    id seen = spotifyID ? [_observedIDs objectForKey:spotifyID] : nil;
+    if (seen) return seen == NSNull.null ? nil : seen;
     if (!lines.count || lines.count > 16) return nil;
 
     NSMutableArray *parts = [NSMutableArray array];
@@ -596,7 +781,10 @@ static NSArray *albumKey(NSString *title, NSString *artist) {
     // A single accessibility string may include commas inside the title.
     // Prefer a structural separator. Never assume a title alone identifies a song.
     NSString *only = parts.firstObject;
-    NSRange sep = [only rangeOfString:@"\\s*[•·‧∙⋅]\\s*|\\s+[—–]\\s+" options:NSRegularExpressionSearch];
+    // A dash can belong to the edition ("Song — Live • Artist").
+    NSRange sep = [only rangeOfString:@"\\s*[•·‧∙⋅]\\s*" options:NSRegularExpressionSearch];
+    if (sep.location == NSNotFound)
+        sep = [only rangeOfString:@"\\s+[—–]\\s+" options:NSRegularExpressionSearch];
     if (sep.location != NSNotFound) {
         NSURL *match = [self rowTitle:[only substringToIndex:sep.location]
                             subtitles:@[[only substringFromIndex:NSMaxRange(sep)]] sid:spotifyID];
@@ -628,14 +816,11 @@ static NSArray *albumKey(NSString *title, NSString *artist) {
             NSString *credit = [group stringByTrimmingCharactersInSet:space];
             if (EACExplicitPrefix(credit)) credit = [credit substringFromIndex:2];
             if (!credit.length) continue;
-            [artists addObject:credit];
-            for (NSString *artist in [credit componentsSeparatedByCharactersInSet:
-                    [NSCharacterSet characterSetWithCharactersInString:@",;&、"]]) {
-                NSString *name = [artist stringByTrimmingCharactersInSet:space];
-                if (EACExplicitPrefix(name)) name = [name substringFromIndex:2];
-                if (name.length) [artists addObject:name];
-                if (artists.count > 48) return nil;
-            }
+            if ([credit hasPrefix:@"Explicit, "]) credit = [credit substringFromIndex:10];
+            if (artists.count == 0 && ([credit isEqual:@"Трек"] || [credit isEqual:@"Song"] ||
+                                       [credit isEqual:@"Explicit"]) && ![group isEqual:line]) continue;
+            if (credit.length) [artists addObject:credit];
+            if (artists.count > 48) return nil;
         }
     }
     // Never infer a verified Spotify ID over a different ID supplied by a row.

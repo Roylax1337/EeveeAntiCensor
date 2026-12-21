@@ -5,7 +5,7 @@
 // reads or updates the separate list of Spotify display names.
 @interface EACCatalog : NSObject {
     NSDictionary *_byID, *_byTitle, *_extraTitles, *_durations, *_byArtist, *_rejectedTitles, *_displayNames;
-    NSDictionary *_spellingTitles;
+    NSDictionary *_spellingTitles, *_reviewedTitles, *_editionByID;
     NSSet *_rejectedIDs, *_rejectedSpellings, *_sourceIDs;
     NSMutableSet *_albumIDs;
     NSMutableDictionary *_albumNames;
@@ -25,6 +25,7 @@
 - (BOOL)rememberRow:(NSString *)spotifyID title:(NSString *)title artists:(NSArray *)artists;
 // Session-only, revalidated playback evidence for compact rows with no artist.
 - (BOOL)observeTrack:(NSString *)spotifyID title:(NSString *)title artists:(NSArray *)artists durationMS:(double)duration;
+- (BOOL)recordPlayback:(NSString *)spotifyID source:(NSURL *)url;
 - (void)restoreRowNames:(NSDictionary *)saved;
 - (NSDictionary *)savedRowNames;
 // Album evidence is independent of track resolution. Seed before publication,
@@ -34,6 +35,7 @@
 - (BOOL)hasAlbum:(NSString *)albumID title:(NSString *)title artist:(NSString *)artist;
 - (NSURL *)matchRow:(NSString *)spotifyID lines:(NSArray *)lines;
 @end
+NSDictionary *EACTrackInfo(NSString *sid, NSDictionary *fresh, NSString *oldID, NSDictionary *prior);
 BOOL EACExplicitPrefix(NSString *value);
 NSString *EACAlbumID(NSString *value);
 NSString *EACAlbumSubtitle(NSString *value);

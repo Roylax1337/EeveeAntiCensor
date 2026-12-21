@@ -10,6 +10,19 @@ static id readJSON(NSString *file) {
     return data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
 }
 
+// Add-ons splits the edition from the title. Reconstruct the visible
+// Spotify string for this sweep instead of testing a remix as a studio song.
+static NSString *displayTitle(NSDictionary *row) {
+    NSString *title = [row objectForKey:@"t"];
+    NSArray *tags = [row objectForKey:@"v"];
+    for (NSString *tag in tags) {
+        if ([title containsString:tag] || ([tag isEqual:@"acoustic"] && [title containsString:@"unplugged"]) ||
+            ([tag isEqual:@"edit"] && [tags containsObject:@"radio edit"])) continue;
+        title = [title stringByAppendingFormat:@" (%@)", tag];
+    }
+    return title;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc != 3 && argc != 4) {
@@ -46,6 +59,27 @@ int main(int argc, char **argv) {
         }
         EACCatalog *index = [[EACCatalog alloc] initWithRows:rows matches:matches durations:durations];
         [index importAlbums:releases];
+        unsigned verified = 0, rejected = 0;
+        for (NSDictionary *pair in matches) {
+            NSString *sid = [pair objectForKey:@"spotify_id"];
+            NSString *key = [pair objectForKey:@"yandex_id"];
+            NSString *status = [pair objectForKey:@"status"];
+            NSString *name = [pair objectForKey:@"spotify_title"];
+            NSArray *artists = [pair objectForKey:@"artists"];
+            NSURL *chosen = [index lookup:sid title:name artists:artists];
+            NSURL *listed = [index matchRow:sid lines:@[name ?: @"", [artists componentsJoinedByString:@", "] ?: @""]];
+            if ([status isEqual:@"Не совпадает"]) {
+                if (chosen || listed) return 1;
+                rejected++;
+            } else if ([status hasPrefix:@"verified_"] || [status isEqual:@"Подтверждено"]) {
+                if (![chosen.lastPathComponent isEqual:key] || ![listed isEqual:chosen]) {
+                    fprintf(stderr, "ID mismatch: %s (%s)\n", sid.UTF8String, key.UTF8String);
+                    return 1;
+                }
+                verified++;
+            }
+        }
+        printf("Spotify matches: %u confirmed, %u rejected\n", verified, rejected);
         NSUInteger marked = 0;
         for (NSDictionary *release in releases)
             if ([index hasAlbum:nil title:[release objectForKey:@"title"] artist:[release objectForKey:@"artist"]]) marked++;
@@ -53,9 +87,10 @@ int main(int argc, char **argv) {
         if (index.count != rows.count) return 1;
         printf("Catalog: %lu records, %lu direct IDs\n", (unsigned long)index.count, (unsigned long)index.pairCount);
         EACCatalog *before = [[EACCatalog alloc] initWithRows:primary matches:matches];
+        unsigned alternate = 0, joined = 0, versions = 0;
         unsigned count = 0, timed = 0, misses = 0, wrong = 0, tests = 0, slava = 0, bilingual = 0;
         for (NSDictionary *row in rows) @autoreleasepool {
-            NSString *title = [row objectForKey:@"t"];
+            NSString *title = displayTitle(row);
             NSArray *artists = [row objectForKey:@"a"];
             if ([artists containsObject:@"слава кпсс"]) {
                 slava++;
@@ -83,6 +118,24 @@ int main(int argc, char **argv) {
                 continue;
             }
             count++;
+            if ([[row objectForKey:@"v"] count]) versions++;
+            if ([artists.firstObject isEqual:@"скриптонит"]) {
+                NSURL *lead = [index lookup:@"0000000000000000000000" title:title artists:@[@"Skryptonite"]];
+                if (![lead isEqual:ref] || ![[index matchRow:nil lines:@[title, @"Skryptonite"]] isEqual:ref]) {
+                    fprintf(stderr, "Lead mismatch: %s (%s)\n", title.UTF8String, key.UTF8String);
+                    return 1;
+                }
+                alternate++;
+            }
+            if (artists.count > 1) {
+                NSString *joinedCredits = [artists componentsJoinedByString:@","];
+                NSURL *picked = [index lookup:@"0000000000000000000000" title:title artists:@[joinedCredits]];
+                if (![picked isEqual:ref]) {
+                    fprintf(stderr, "Joined artist mismatch: %s (%s)\n", title.UTF8String, key.UTF8String);
+                    return 1;
+                }
+                joined++;
+            }
             NSString *line = [artists componentsJoinedByString:@", "];
             NSArray *variants = @[
                 @[title, line],
@@ -106,6 +159,7 @@ int main(int argc, char **argv) {
         }
         printf("%u/%lu tracks eligible, %u row cases, %u missed, %u mismatched\n",
                count, (unsigned long)rows.count, tests, misses, wrong);
+        printf("Skryptonite: %u, joined credits: %u, tagged editions: %u\n", alternate, joined, versions);
         printf("%u additional matches with catalog duration supplied\n", timed);
         if (slava) printf("Slava KPSS with English credits: %u/%u unambiguous matches\n", bilingual, slava);
         return !count || wrong || misses;

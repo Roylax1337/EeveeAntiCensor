@@ -28,8 +28,17 @@ void EACDisplayCatalog(EACCatalog *index) {
     refreshRows();
 }
 
-void EACDisplayMatch(EACCatalog *index, NSString *sid, NSDictionary *info) {
+void EACDisplayResult(EACCatalog *index, NSString *sid, NSDictionary *info, NSURL *source) {
     if (index != indexForUI || sid.length != 22) return;
+    // Use the worker's actual decision, including duration checks. Never
+    // repeat fuzzy playback searches on the scrolling thread.
+    if (!source) {
+        if ([index recordPlayback:sid source:nil] && [compactIDs objectForKey:sid]) {
+            [compactIDs removeObjectForKey:sid];
+            refreshRows();
+        }
+        return;
+    }
     NSString *album = info[@"album"], *credit = info[@"albumArtist"];
     if (!album.length) {
         NSDictionary *now = MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo;
@@ -42,7 +51,7 @@ void EACDisplayMatch(EACCatalog *index, NSString *sid, NSDictionary *info) {
     if ([index rememberRow:sid title:info[@"title"] artists:info[@"artists"]]) {
         EACSaveRowNames(index.savedRowNames);
         refreshRows();
-    } else if ([index observeTrack:sid title:info[@"title"] artists:info[@"artists"] durationMS:[info[@"durationMS"] doubleValue]] || learned) {
+    } else if ([index recordPlayback:sid source:source] || learned) {
         refreshRows();
     }
 }
