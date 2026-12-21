@@ -800,6 +800,27 @@ static void styleList(UIScrollView *list) {
     for (UIView *cell in cells) decorate(cell);
 }
 
+// Render each level once on main. Keep all four bars visible while measuring.
+static UIImage *signalBars(int level) {
+    static UIImage *icons[5];
+    level = MIN(4, MAX(0, level));
+    if (icons[level]) return icons[level];
+    UIColor *active = level == 1 ? UIColor.systemRedColor :
+                      level == 2 ? UIColor.systemYellowColor : UIColor.systemGreenColor;
+    UIColor *inactive = [UIColor colorWithWhite:1 alpha:.27];
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(15, 12)];
+    UIImage *icon = [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *context) {
+        for (int i = 0; i < 4; ++i) {
+            CGFloat height = 3 + 3 * i;
+            CGRect frame = CGRectMake(i * 4, 12 - height, 3, height);
+            [(i < level ? active : inactive) setFill];
+            [[UIBezierPath bezierPathWithRoundedRect:frame cornerRadius:.8] fill];
+        }
+    }];
+    icons[level] = [icon imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+    return icons[level];
+}
+
 // The visible pill is 32 pt high. Its transparent margins keep a 44 pt
 // touch target without occupying another row in Spotify's controls.
 @interface EACModeButton : UIButton
@@ -925,6 +946,7 @@ static void styleList(UIScrollView *list) {
 - (void)paint:(EACStatus)status track:(NSString *)key excluded:(BOOL)excluded {
     BOOL enabled = EACReplacementEnabled();
     NSString *text = @"Автоподмена", *symbol = @"waveform";
+    UIImage *bars = nil;
     UIColor *color = [UIColor colorWithWhite:.82 alpha:1];
     if (excluded) {
         text = @"В исключениях";
@@ -949,12 +971,7 @@ static void styleList(UIScrollView *list) {
             symbol = @"clock.arrow.circlepath";
             color = UIColor.systemOrangeColor;
         } else {
-            symbol = @"cellularbars";
-            switch (self.transfer.signal) {
-                case 1: color = UIColor.systemRedColor; break;
-                case 2: color = UIColor.systemYellowColor; break;
-                case 3: color = UIColor.systemGreenColor; break;
-            }
+            bars = signalBars(self.transfer.signal);
         }
     } else if (status.phase == EACSyncing || status.phase == EACDownloading || status.catalogCount == 0) {
         BOOL sync = status.phase == EACSyncing;
@@ -992,12 +1009,14 @@ static void styleList(UIScrollView *list) {
         self.button.selected = enabled;
         self.button.menu = [self modeMenu:enabled track:key excluded:excluded];
     }
-    if (![self.button.caption.text isEqual:text]) {
-        self.button.caption.text = text;
+    BOOL changed = ![self.button.caption.text isEqual:text];
+    if (changed) self.button.caption.text = text;
+    if (bars) {
+        if (self.button.symbol.image != bars) self.button.symbol.image = bars;
+    } else if (changed) {
         UIImageSymbolConfiguration *configuration =
             [UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold];
-        self.button.symbol.image = [UIImage systemImageNamed:symbol withConfiguration:configuration] ?:
-            [UIImage systemImageNamed:@"antenna.radiowaves.left.and.right" withConfiguration:configuration];
+        self.button.symbol.image = [UIImage systemImageNamed:symbol withConfiguration:configuration];
     }
     self.button.symbol.tintColor = color;
     self.button.accessibilityLabel = reason ?

@@ -50,7 +50,10 @@ void EACMeasureSpeed(EACMeter *meter, int64_t received, double now) {
 }
 
 int EACSignal(double speed) {
-    return speed < 0 ? 0 : speed < 128 * 1024 ? 1 : speed < 512 * 1024 ? 2 : 3;
+    if (speed < 0) return 0; // No sample yet.
+    if (speed < 128 * 1024) return 1;
+    if (speed < 512 * 1024) return 2;
+    return speed < 1024 * 1024 ? 3 : 4;
 }
 
 static NSString *amount(double bytes) {

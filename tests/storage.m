@@ -17,6 +17,8 @@ static void testProgress(void) {
     EACMeasureSpeed(&meter, 327680, 11.5);
     assert(meter.speed == 0 && EACSignal(meter.speed) == 1);
     assert(EACSignal(131071) == 1 && EACSignal(524287) == 2);
+    assert(EACSignal(1048575) == 3 && EACSignal(1048576) == 4);
+    assert(EACSignal(20 * 1024 * 1024) == 4);
     assert([EACProgressText(3, 10, 131072) isEqual:@"30% · 128 КБ/с"]);
     assert([EACProgressText(999, 1000, -1) isEqual:@"99% · …"]);
     assert([EACProgressText(10, 10, 1048576) isEqual:@"100% · 1.0 МБ/с"]);

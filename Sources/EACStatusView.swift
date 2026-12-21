@@ -119,6 +119,35 @@ private struct EACCacheMenu: View {
     }
 }
 
+private struct EACDownloadLabel: View {
+    let level: Int
+    let detail: String?
+
+    var body: some View {
+        let active: Color = level == 1 ? .red : level == 2 ? .yellow : .green
+        HStack(spacing: 14) {
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach(0..<4) { index in
+                    RoundedRectangle(cornerRadius: 0.8)
+                        .fill(index < level ? active : Color.white.opacity(0.27))
+                        .frame(width: 3, height: CGFloat(4 + 3 * index))
+                }
+            }
+            .frame(width: 30, height: 30)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(white: 0.12)))
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Загрузка оригинала…")
+                if let detail {
+                    Text(detail).font(.footnote.monospacedDigit()).foregroundColor(.secondary)
+                }
+            }
+            Spacer(minLength: 8)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
 struct EACStatusView: View {
     @State private var status = EACStatus(catalogCount: 0, phase: EACWaiting)
     @State private var reading = false
@@ -154,9 +183,7 @@ struct EACStatusView: View {
         switch status.phase {
         case EACReplacing: return ("Подмена активна", "waveform", .green)
         case EACSyncing: return ("Поиск совпадения звука", "waveform", .blue)
-        case EACDownloading:
-            let tint: Color = signal == 3 ? .green : signal == 2 ? .yellow : signal == 1 ? .red : .secondary
-            return ("Загрузка оригинала…", "cellularbars", tint)
+        case EACDownloading: return ("Ожидание повтора", "clock.arrow.circlepath", .orange)
         case EACDownloadFailed: return ("Ошибка загрузки оригинала", "exclamationmark.triangle.fill", .orange)
         case EACDecodeFailed: return ("Не удалось прочитать аудио", "exclamationmark.triangle.fill", .orange)
         case EACUnsupported: return ("Проверь скорость 1× и аудиовыход", "speaker.slash.fill", .orange)
@@ -249,7 +276,11 @@ struct EACStatusView: View {
             }
 
             Section(header: Text("Состояние")) {
-                SettingsLabel(title: item.label, subtitle: detail, icon: item.icon, color: item.color)
+                if status.phase == EACDownloading && signal >= 0 {
+                    EACDownloadLabel(level: Int(signal), detail: detail)
+                } else {
+                    SettingsLabel(title: item.label, subtitle: detail, icon: item.icon, color: item.color)
+                }
                 EACCatalogMenu(subtitle: catalogLabel)
                 Button(action: checkCatalog) {
                     SettingsLabel(title: "Обновить каталог",

@@ -882,6 +882,7 @@ static EACTransferInfo *transferInfo(EACStatus status) {
     info.retryID = transfer.retryID;
     double now = NSProcessInfo.processInfo.systemUptime;
     if (transfer.retryAt) {
+        info.signal = -1; // Countdown, not a transfer speed.
         int seconds = MAX(1, (int)ceil(transfer.retryAt - now));
         info.caption = [NSString stringWithFormat:@"Повтор через %d с", seconds];
     } else if (transfer.task) {
