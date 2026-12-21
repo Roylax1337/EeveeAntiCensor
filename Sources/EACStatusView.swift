@@ -310,6 +310,13 @@ struct EACStatusView: View {
                     }
                     .accessibilityHint("Открыть канал EeveeAntiCensor")
                 }
+                if let chat = URL(string: "https://t.me/EeveeAntiCensorChat") {
+                    Link(destination: chat) {
+                        SettingsLabel(title: "Ошибки и предложения", subtitle: "Чат проекта в Telegram",
+                                      icon: "bubble.left.and.bubble.right.fill", color: .purple, chevron: true)
+                    }
+                    .accessibilityHint("Открыть чат в Telegram, чтобы сообщить об ошибке или предложить улучшение")
+                }
                 if let repository = URL(string: EACRelease.repository) {
                     Link(destination: repository) {
                         SettingsLabel(title: "EeveeAntiCensor на GitHub", subtitle: "Версия \(Self.version)",
