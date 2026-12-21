@@ -23,6 +23,9 @@ host_cc=(xcrun --sdk macosx clang -std=c11 -O2 -Wall -Wextra -Werror -I "$projec
 "$out/check-sync"
 "${host_cc[@]}" "$project/tests/player.c" -lm -o "$out/check-player"
 "$out/check-player"
+xcrun --sdk macosx clang -O2 -fobjc-arc -framework Foundation -I "$project/Sources" \
+    "$project/Sources/EACQueue.m" "$project/Sources/EACCatalog.m" "$project/tests/queue.m" -o "$out/check-queue"
+"$out/check-queue"
 export THEOS="$out/theos" THEOS_PACKAGE_SCHEME=rootless SRC_DIR="$out/swift-protobuf"
 revision=85d61ac2efffbdc5e0c5298e692fca74ef797f63
 curl -fsSL --retry 2 "https://codeload.github.com/SideloadLabs/EeveeSpotifyReincarnated/tar.gz/$revision" -o "$out/source.tar.gz"

@@ -60,6 +60,7 @@ final class KaraokeGestureTrigger {
 SWIFT
 sed -n '/^@objc final class EeveeKaraokeObserver:/,/^}/p' "$src/Karaoke/KaraokeHooks.x.swift" >> "$out/Observer.swift"
 grep -q 'queueDidChange.*EACQueueChanged(queue)' "$out/Observer.swift"
+grep -q 'didChangeQueue.*EACQueueChanged(queue)' "$out/Observer.swift"
 grep -q 'EACObserveState(state)' "$src/Karaoke/KaraokePlaybackTracker.swift"
 swiftc "${flags[@]}" -typecheck -I "$c/EACBridge" -I "$c/include" \
     "$out/Observer.swift" "$src/Karaoke/KaraokePlaybackTracker.swift" \

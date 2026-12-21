@@ -32,7 +32,7 @@ def stage(root):
     bridge = c / "EACBridge"
     bridge.mkdir()
     (c / "EAC").mkdir()
-    for name in ("EACSync.c", "EACSync.h", "EACCatalog.h", "EACCatalog.m", "EACStorage.h", "EACStorage.m", "EACDecoder.h", "EACDecoder.m", "EACNative.m", "EACOverlay.m", "EACPlayer.h", "EACNative.h", "EACBridge.h"):
+    for name in ("EACSync.c", "EACSync.h", "EACCatalog.h", "EACCatalog.m", "EACStorage.h", "EACStorage.m", "EACDecoder.h", "EACDecoder.m", "EACNative.m", "EACQueue.h", "EACQueue.m", "EACOverlay.m", "EACPlayer.h", "EACNative.h", "EACBridge.h"):
         destination = bridge if name == "EACBridge.h" else c / "EAC"
         shutil.copyfile(ROOT / "Sources" / name, destination / name)
     (bridge / "module.modulemap").write_text('module EACBridge { header "EACBridge.h" export * }\n')
@@ -74,7 +74,8 @@ def stage(root):
     observer = k / "KaraokeHooks.x.swift"
     replace(observer, "import Orion", "import Orion\nimport EACBridge")
     replace(observer, "queueDidChange queue: AnyObject) {}",
-            "queueDidChange queue: AnyObject) { EACQueueChanged(queue) }")
+            "queueDidChange queue: AnyObject) { EACQueueChanged(queue) }\n"
+            "    @objc func didChangeQueue(_ queue: AnyObject) { EACQueueChanged(queue) }")
     tracker = k / "KaraokePlaybackTracker.swift"
     replace(tracker, "import Foundation", "import Foundation\nimport EACBridge")
     marker = "func processStateChange(state: AnyObject) {"
