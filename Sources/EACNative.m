@@ -2,6 +2,7 @@
 #import "EACSync.h"
 #import "EACCatalog.h"
 #import "EACStorage.h"
+#import "EACDecoder.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <MediaPlayer/MPNowPlayingInfoCenter.h>
@@ -198,41 +199,35 @@ static NSDictionary *metadata(id track, NSNumber *duration) {
              @"albumArtist":nameValue(meta[@"album_artist_name"]) ?: primary ?: artists.firstObject};
 }
 
-static NSData *decode(NSURL *url, unsigned rate) {
-    ExtAudioFileRef file = NULL;
-    if (ExtAudioFileOpenURL((__bridge CFURLRef)url, &file)) return nil;
-    AudioStreamBasicDescription fmt = {
-        .mSampleRate = rate, .mFormatID = kAudioFormatLinearPCM,
-        .mFormatFlags = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
-        .mBytesPerPacket = 4, .mFramesPerPacket = 1, .mBytesPerFrame = 4,
-        .mChannelsPerFrame = 2, .mBitsPerChannel = 16
-    };
-    OSStatus status = ExtAudioFileSetProperty(file, kExtAudioFileProperty_ClientDataFormat,
-                                              sizeof fmt, &fmt);
-    NSMutableData *pcm = [NSMutableData data];
-    int16_t block[8192];
-    while (!status && pcm.length < 64 * 1024 * 1024) {
-        AudioBufferList buffers = {1, {{2, sizeof block, block}}};
-        UInt32 frames = 4096;
-        status = ExtAudioFileRead(file, &frames, &buffers);
-        if (status || !frames) break;
-        [pcm appendBytes:block length:4 * frames];
-    }
-    ExtAudioFileDispose(file);
-    return status || pcm.length < rate * 4 || pcm.length >= 64 * 1024 * 1024 ? nil : pcm;
-}
-
 static dispatch_queue_t work;
 static double anchor, stamp;
 static BOOL playing;
 static EACPhase playerPhase = EACWaiting;
-static BOOL catalogFailed, decodeFailed;
+static BOOL catalogFailed;
 static unsigned sampleRate, activeTag;
 static EACCatalog *catalog;
 static NSDictionary *currentInfo, *upcomingInfo;
-static NSMutableSet<NSURL *> *pending;
-static NSMutableDictionary<NSURL *, NSNumber *> *failures;
-static const uint64_t diskLimit = 256 * 1024 * 1024;
+// Mutable only on work. A download may become current while it is prefetching.
+@interface EACTransfer : NSObject {
+@public
+    EACMeter meter;
+}
+@property(nonatomic, strong) NSURLSessionDownloadTask *task;
+@property(nonatomic, copy) NSString *problem;
+@property(nonatomic) BOOL audio, repaired;
+@property(nonatomic) unsigned failures;
+@property(nonatomic) NSUInteger retryID;
+@property(nonatomic) double retryAt;
+@end
+@implementation EACTransfer
+@end
+@implementation EACTransferInfo
+@end
+
+static NSMutableDictionary<NSURL *, EACTransfer *> *transfers;
+static NSString *const diskKey = @"EACCacheLimitMB";
+static const uint64_t megabyte = 1024 * 1024;
+static uint64_t diskLimit;
 static NSURL *folder;
 static NSCache<NSString *, EACDecodedTrack *> *decoded;
 static NSURLSession *session;
@@ -268,7 +263,6 @@ static void updateLinks(void) {
     if (current && [excludedIDs containsObject:current]) now = nil;
     if (upcoming && [excludedIDs containsObject:upcoming]) next = nil;
     if (currentLink && ![currentLink isEqual:now]) {
-        decodeFailed = NO;
         install(nil, 0, 0, activeTag, false, false);
     }
     if (upcomingLink && ![upcomingLink isEqual:next]) {
@@ -280,34 +274,31 @@ static void updateLinks(void) {
     upcomingLink = next;
     rememberExcluded(current, currentInfo);
     if (![current isEqual:upcoming]) rememberExcluded(upcoming, upcomingInfo);
-    for (NSURL *url in failures.allKeys) {
-        if (![url isEqual:now] && ![url isEqual:next]) [failures removeObjectForKey:url];
+    for (NSURL *url in transfers.allKeys) {
+        if ([url isEqual:now] || [url isEqual:next]) continue;
+        [transfers[url].task cancel];
+        [transfers removeObjectForKey:url];
     }
 }
 
-static NSURL *source(NSString *key) {
-    if (!EACValidTrackKey(key)) return nil;
-    return [folder URLByAppendingPathComponent:[key stringByAppendingPathExtension:@"mp3"]];
-}
-
 static dispatch_queue_t indexing;
-static void request(NSURL *url, NSUInteger limit, dispatch_queue_t queue, void (^done)(NSURL *, BOOL)) {
+static NSURLSessionDownloadTask *request(NSURL *url, NSUInteger limit, dispatch_queue_t queue,
+                                         void (^done)(NSURL *, NSString *, EACRecovery)) {
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
-    if (queue == indexing) request.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    request.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
     NSURLSessionDownloadTask *task = [session downloadTaskWithRequest:request completionHandler:
         ^(NSURL *tmp, NSURLResponse *response, NSError *error) {
         NSNumber *size = nil;
         [tmp getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
-        NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ?
-                           [(NSHTTPURLResponse *)response statusCode] : 0;
-        BOOL valid = !error && status == 200 &&
-                     [response.URL isEqual:url] && size.unsignedLongValue > 0 &&
-                     size.unsignedLongValue <= limit;
-        BOOL transient = (error && error.code != NSURLErrorCancelled) ||
-                         status == 408 || status == 429 || status >= 500;
-        dispatch_sync(queue, ^{ done(valid ? tmp : nil, transient); });
+        NSHTTPURLResponse *http = [response isKindOfClass:NSHTTPURLResponse.class] ?
+                                  (NSHTTPURLResponse *)response : nil;
+        EACRecovery recovery;
+        NSString *problem = EACDownloadProblem(url, http, error, size.unsignedLongLongValue, limit, &recovery);
+        // The temporary URL is valid only inside the session completion handler.
+        dispatch_sync(queue, ^{ done(problem ? nil : tmp, problem, recovery); });
     }];
     [task resume];
+    return task;
 }
 
 static void prepareSelected(NSURL *url) {
@@ -315,46 +306,93 @@ static void prepareSelected(NSURL *url) {
     if ([upcomingLink isEqual:url] && ![current isEqual:upcoming]) prepare(upcoming);
 }
 
-static BOOL cacheAudio(NSURL *tmp, NSURL *local) {
-    NSNumber *size = nil;
-    if (!tmp || ![tmp getResourceValue:&size forKey:NSURLFileSizeKey error:nil] || !size) return NO;
+static NSSet *protectedFiles(void) {
     NSMutableSet *keep = [NSMutableSet set];
-    if (currentLink) [keep addObject:source(currentLink.lastPathComponent).lastPathComponent];
-    if (upcomingLink) [keep addObject:source(upcomingLink.lastPathComponent).lastPathComponent];
-    if (!EACMakeRoom(folder, keep, diskLimit, size.unsignedLongLongValue)) return NO;
-    return [NSFileManager.defaultManager moveItemAtURL:tmp toURL:local error:nil];
+    NSURL *links[] = {currentLink, upcomingLink};
+    for (unsigned i = 0; i < 2; ++i) {
+        NSURL *url = links[i];
+        if (!EACValidTrackKey(url.lastPathComponent)) continue;
+        [keep addObject:EACAudioPath(folder, url.lastPathComponent, NO).lastPathComponent];
+        [keep addObject:EACAudioPath(folder, url.lastPathComponent, YES).lastPathComponent];
+    }
+    return keep;
+}
+
+static NSString *cacheAudio(NSURL *tmp, NSString *name) {
+    NSNumber *size = nil;
+    if (![tmp getResourceValue:&size forKey:NSURLFileSizeKey error:nil] || !size)
+        return @"Не удалось прочитать загруженный файл";
+    if (!EACMakeRoom(folder, protectedFiles(), diskLimit, size.unsignedLongLongValue))
+        return @"Не удалось освободить место в кеше";
+    NSURL *local = EACAudioPath(folder, name, EACIsMP4(tmp));
+    NSError *error = nil;
+    if ([NSFileManager.defaultManager moveItemAtURL:tmp toURL:local error:&error]) return nil;
+    return error.code == NSFileWriteOutOfSpaceError ? @"Недостаточно места на устройстве" :
+           [NSString stringWithFormat:@"Ошибка сохранения в кеш (%ld)", (long)error.code];
+}
+
+// Every failure gets a distinct token. An open menu and a scheduled retry
+// can race, but only one of them can consume it for the selected source.
+static void failed(NSURL *url, EACTransfer *transfer, NSString *reason, EACRecovery recovery) {
+    static NSUInteger serial;
+    transfer.problem = reason;
+    transfer.retryID = recovery == EACNoRetry ? 0 : ++serial;
+    unsigned delay = recovery == EACAutoRetry ? EACRetryDelay(++transfer.failures) : 0;
+    if (!delay) return;
+    NSUInteger token = transfer.retryID;
+    transfer.retryAt = NSProcessInfo.processInfo.systemUptime + delay;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)delay * NSEC_PER_SEC), work, ^{
+        if (transfers[url] != transfer || transfer.retryID != token) return;
+        transfer.problem = nil;
+        transfer.retryID = 0;
+        transfer.retryAt = 0;
+        prepareSelected(url);
+    });
+}
+
+static BOOL discardAudio(NSURL *url, EACTransfer *transfer) {
+    [decoded removeObjectForKey:[url.lastPathComponent stringByAppendingString:@"-44100"]];
+    [decoded removeObjectForKey:[url.lastPathComponent stringByAppendingString:@"-48000"]];
+    NSURL *file = EACCachedAudio(folder, url.lastPathComponent);
+    if (!file) return YES;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSDictionary *attrs = [fm attributesOfItemAtPath:file.path error:nil];
+    if ([attrs[NSFileType] isEqual:NSFileTypeRegular] && [fm removeItemAtURL:file error:nil]) return YES;
+    failed(url, transfer, @"Не удалось удалить повреждённый файл", EACManualRetry);
+    return NO;
 }
 
 static void prepare(NSString *key) {
     if (atomic_load(&spotifyOnly) || !key || !([current isEqual:key] || [upcoming isEqual:key])) return;
     NSURL *url = [current isEqual:key] ? currentLink : upcomingLink;
-    NSURL *local = source(url.lastPathComponent);
-    if (!local || !folder) return;
-    if (![NSFileManager.defaultManager fileExistsAtPath:local.path]) {
-        if ([pending containsObject:local] || failures[url].unsignedIntValue >= 4) return;
-        [pending addObject:local];
-        request(url, 20 * 1024 * 1024, work, ^(NSURL *tmp, BOOL transient) {
-            if (![currentLink isEqual:url] && ![upcomingLink isEqual:url]) {
-                [pending removeObject:local];
+    if (!folder || !EACValidTrackKey(url.lastPathComponent)) return;
+    EACTransfer *transfer = transfers[url];
+    if (transfer.task) {
+        if ([key isEqual:current]) transfer.task.priority = NSURLSessionTaskPriorityHigh;
+        return;
+    }
+    if (transfer.problem) return;
+    if (!transfer) transfers[url] = transfer = [EACTransfer new];
+    NSURL *local = EACCachedAudio(folder, url.lastPathComponent);
+    if (!local) {
+        transfer->meter = (EACMeter){.stamp = NSProcessInfo.processInfo.systemUptime, .speed = -1};
+        transfer.audio = NO;
+        transfer.task = request(url, 20 * megabyte, work, ^(NSURL *tmp, NSString *problem, EACRecovery recovery) {
+            transfer.task = nil;
+            if (transfers[url] != transfer || atomic_load(&spotifyOnly)) return;
+            if (problem) {
+                failed(url, transfer, problem, recovery);
                 return;
             }
-            if (!cacheAudio(tmp, local)) {
-                unsigned count = transient ? failures[url].unsignedIntValue + 1 : 4;
-                failures[url] = @(count);
-                unsigned delay = EACRetryDelay(count);
-                if (!delay) { [pending removeObject:local]; return; }
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)delay * NSEC_PER_SEC), work, ^{
-                    [pending removeObject:local];
-                    prepareSelected(url);
-                });
+            NSString *storageError = cacheAudio(tmp, url.lastPathComponent);
+            if (storageError) {
+                failed(url, transfer, storageError, EACManualRetry);
                 return;
             }
-            [pending removeObject:local];
-            [failures removeObjectForKey:url];
-            // Regional Spotify IDs can share one source. Re-check the active
-            // selection instead of acting on the queue at download start.
+            transfer.failures = 0;
             prepareSelected(url);
         });
+        transfer.task.priority = [key isEqual:current] ? NSURLSessionTaskPriorityHigh : NSURLSessionTaskPriorityLow;
         return;
     }
     if (!sampleRate || !playing || atomic_load(&interrupted) ||
@@ -365,11 +403,20 @@ static void prepare(NSString *key) {
     EACDecodedTrack *track = [decoded objectForKey:cacheKey];
     bool warm = track != nil;
     if (!track) {
-        NSData *pcm = decode(local, sampleRate);
+        NSString *reason = nil;
+        BOOL retryable = NO;
+        NSData *pcm = EACDecodeAudio(local, sampleRate, &reason, &retryable);
         if (!pcm) {
-            if (isCurrent) decodeFailed = YES;
+            transfer.audio = YES;
+            if (retryable && !transfer.repaired) {
+                transfer.repaired = YES;
+                if (discardAudio(url, transfer)) prepare(key);
+            } else {
+                failed(url, transfer, reason, retryable ? EACManualRetry : EACNoRetry);
+            }
             return;
         }
+        transfer.repaired = NO;
         [NSFileManager.defaultManager setAttributes:@{NSFileModificationDate:NSDate.date}
                                       ofItemAtPath:local.path error:nil];
         NSMutableData *marks = [NSMutableData dataWithLength:(pcm.length / 4 / EACStride) * sizeof(uint32_t)];
@@ -382,7 +429,6 @@ static void prepare(NSString *key) {
     if (!isCurrent && EACReady()) {
         stagePreview(track.pcm, sampleRate, activeTag, upcomingRevision);
     } else if (isCurrent && !EACReady() && activeTag == atomic_load(&generation)) {
-        decodeFailed = NO;
         double seconds = anchor + MAX(0, NSProcessInfo.processInfo.systemUptime - stamp);
         BOOL transients = [catalog useTransientSyncForID:key source:url
                                           decodedSeconds:track.pcm.length / (4.0 * sampleRate)];
@@ -411,7 +457,7 @@ static void fetchDocuments(NSDictionary<NSString *, NSString *> *paths,
         NSURL *url = [NSURL URLWithString:[@"https://raw.githubusercontent.com/"
                                            stringByAppendingString:paths[name]]];
         dispatch_group_enter(group);
-        request(url, 4000000, indexing, ^(NSURL *tmp, BOOL transient) {
+        request(url, 4000000, indexing, ^(NSURL *tmp, NSString *problem, EACRecovery recovery) {
             NSData *data = tmp ? [NSData dataWithContentsOfURL:tmp] : nil;
             if (data) files[name] = data;
             dispatch_group_leave(group);
@@ -579,7 +625,13 @@ static void updateRate(void) {
     double rate = AVAudioSession.sharedInstance.sampleRate;
     unsigned next = rate == 48000 || rate == 44100 ? (unsigned)rate : 0;
     if (sampleRate != next) {
-        decodeFailed = NO;
+        // A conversion failure at 48 kHz need not apply to a new 44.1 kHz route.
+        for (EACTransfer *transfer in transfers.allValues) {
+            if (transfer.audio && !transfer.task) {
+                transfer.problem = nil;
+                transfer.retryID = 0;
+            }
+        }
         atomic_store(&ready, false);
     }
     sampleRate = next;
@@ -640,8 +692,8 @@ static void initialize(void) {
             decoded = [NSCache new];
             decoded.countLimit = 2;
             decoded.totalCostLimit = 80 * 1024 * 1024;
-            pending = [NSMutableSet set];
-            failures = [NSMutableDictionary dictionary];
+            transfers = [NSMutableDictionary dictionary];
+            diskLimit = megabyte * EACCacheSizeMB([NSUserDefaults.standardUserDefaults integerForKey:diskKey]);
             EACMakeRoom(folder, [NSSet set], diskLimit, 0);
             indexing = dispatch_queue_create("com.roylax1337.eac.catalog", DISPATCH_QUEUE_SERIAL);
             NSURLSessionConfiguration *cfg = NSURLSessionConfiguration.ephemeralSessionConfiguration;
@@ -682,7 +734,11 @@ void EACSetReplacementEnabled(bool enabled) {
     [NSUserDefaults.standardUserDefaults setBool:!enabled forKey:modeKey];
     dispatch_async(work, ^{
         install(nil, 0, 0, activeTag, false, false);
-        if (!enabled || atomic_load(&spotifyOnly)) return;
+        if (!enabled || atomic_load(&spotifyOnly)) {
+            for (EACTransfer *transfer in transfers.allValues) [transfer.task cancel];
+            [transfers removeAllObjects];
+            return;
+        }
         updateRate();
         if (playing) prepare(current);
         if (![current isEqual:upcoming]) prepare(upcoming);
@@ -739,6 +795,48 @@ void EACSetTrackExcluded(NSString *key, bool excluded) {
     });
 }
 
+void EACReadCache(void (^completion)(unsigned, uint64_t, unsigned)) {
+    initialize();
+    dispatch_async(work, ^{
+        unsigned limit = (unsigned)(diskLimit / megabyte);
+        NSURL *directory = folder;
+        // A read-only estimate when opening settings, never on a player tick.
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            EACCacheStats stats = EACMeasureCache(directory);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion(limit ?: 256, stats.bytes, stats.tracks);
+            });
+        });
+    });
+}
+
+void EACSetCacheLimit(unsigned limitMB) {
+    initialize();
+    dispatch_async(work, ^{
+        if (!folder || EACCacheSizeMB(limitMB) != limitMB) return;
+        uint64_t previous = diskLimit;
+        diskLimit = megabyte * limitMB;
+        [NSUserDefaults.standardUserDefaults setInteger:limitMB forKey:diskKey];
+        if (diskLimit < previous) EACMakeRoom(folder, protectedFiles(), diskLimit, 0);
+    });
+}
+
+void EACRetryAudio(NSString *key, NSUInteger retryID) {
+    initialize();
+    dispatch_async(work, ^{
+        if (!retryID || !currentLink || ![current isEqual:key] || atomic_load(&spotifyOnly) ||
+            activeTag != atomic_load(&generation)) return;
+        EACTransfer *transfer = transfers[currentLink];
+        if (transfer.retryID != retryID || transfer.task) return;
+        if (transfer.audio && !discardAudio(currentLink, transfer)) return;
+        transfer.problem = nil;
+        transfer.retryID = 0;
+        transfer.retryAt = 0;
+        transfer.failures = 0;
+        prepare(current);
+    });
+}
+
 // Read the worker's selection, never the prefetched track. No UI work,
 // allocation or dispatch from EACRender.
 static EACPhase currentPhase(void) {
@@ -749,11 +847,10 @@ static EACPhase currentPhase(void) {
     if (!playing || playerPhase == EACPaused) return playerPhase;
     if (!catalog) return EACWaiting;
     if (!currentLink) return EACMissing;
-    if (!sampleRate) return EACWaitingAudio;
-    if (failures[currentLink].unsignedIntValue >= 4) return EACDownloadFailed;
-    if ([pending containsObject:source(currentLink.lastPathComponent)]) return EACDownloading;
-    if (activeOutput != atomic_load(&outputRevision)) return EACWaitingAudio;
-    if (!EACReady()) return decodeFailed ? EACDecodeFailed : EACWaitingAudio;
+    EACTransfer *transfer = transfers[currentLink];
+    if (transfer.task || transfer.retryAt) return EACDownloading;
+    if (transfer.problem) return transfer.audio ? EACDecodeFailed : EACDownloadFailed;
+    if (!sampleRate || activeOutput != atomic_load(&outputRevision) || !EACReady()) return EACWaitingAudio;
     uint64_t stamp = atomic_load(&renderStamp);
     if (!stamp || clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - (stamp & ~UINT64_C(1)) > 500 * NSEC_PER_MSEC)
         return EACWaitingAudio;
@@ -771,15 +868,44 @@ void EACRefreshCatalog(EACCatalogCompletion completion) {
     });
 }
 
-void EACReadStatus(void (^completion)(EACStatus)) {
-    EACReadPlayerStatus(^(EACStatus status, NSString *key, bool excluded, bool available) {
-        completion(status);
+static EACTransferInfo *transferInfo(EACStatus status) {
+    if (status.catalogCount < 0) {
+        EACTransferInfo *info = [EACTransferInfo new];
+        info.catalogRetry = indexing != nil;
+        info.reason = indexing ? @"Не удалось загрузить каталог" : @"Кеш недоступен для записи";
+        return info;
+    }
+    EACTransfer *transfer = currentLink ? transfers[currentLink] : nil;
+    if (!transfer || (!transfer.task && !transfer.problem)) return nil;
+    EACTransferInfo *info = [EACTransferInfo new];
+    info.reason = transfer.problem;
+    info.retryID = transfer.retryID;
+    double now = NSProcessInfo.processInfo.systemUptime;
+    if (transfer.retryAt) {
+        int seconds = MAX(1, (int)ceil(transfer.retryAt - now));
+        info.caption = [NSString stringWithFormat:@"Повтор через %d с", seconds];
+    } else if (transfer.task) {
+        int64_t received = transfer.task.countOfBytesReceived;
+        int64_t expected = transfer.task.countOfBytesExpectedToReceive;
+        if (expected <= 0) expected = transfer.task.response.expectedContentLength;
+        EACMeasureSpeed(&transfer->meter, received, now);
+        info.caption = EACProgressText(received, expected, transfer->meter.speed);
+        info.signal = EACSignal(transfer->meter.speed);
+    }
+    return info;
+}
+
+void EACReadStatus(void (^completion)(EACStatus, NSString *, int)) {
+    EACReadPlayerStatus(^(EACStatus status, NSString *key, bool excluded, bool available, EACTransferInfo *info) {
+        BOOL show = status.phase == EACDownloading || status.phase == EACDownloadFailed ||
+                    status.phase == EACDecodeFailed || status.catalogCount < 0;
+        completion(status, show ? (info.caption ?: info.reason) : nil, show ? info.signal : 0);
     });
 }
 
-void EACReadPlayerStatus(void (^completion)(EACStatus, NSString *, bool, bool)) {
+void EACReadPlayerStatus(void (^completion)(EACStatus, NSString *, bool, bool, EACTransferInfo *)) {
     if (NSClassFromString(@"EACProbe") || NSClassFromString(@"EACLoadIndicator")) {
-        dispatch_async(dispatch_get_main_queue(), ^{ completion((EACStatus){0, EACConflict}, nil, false, false); });
+        dispatch_async(dispatch_get_main_queue(), ^{ completion((EACStatus){0, EACConflict}, nil, false, false, nil); });
         return;
     }
     initialize();
@@ -787,6 +913,7 @@ void EACReadPlayerStatus(void (^completion)(EACStatus, NSString *, bool, bool)) 
         int count = catalog ? (int)catalog.count : (catalogFailed ? -1 : 0);
         EACStatus snapshot = {count, currentPhase()};
         NSString *key = activeTag == atomic_load(&generation) ? current : nil;
+        EACTransferInfo *transfer = (key || count < 0) ? transferInfo(snapshot) : nil;
         bool available = key && currentAvailable;
         bool excluded = key && [excludedIDs containsObject:key];
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -801,7 +928,7 @@ void EACReadPlayerStatus(void (^completion)(EACStatus, NSString *, bool, bool)) 
                     [key isEqual:EACRowID(info[MPNowPlayingInfoPropertyExternalContentIdentifier])])
                     visible.phase = EACPaused;
             }
-            completion(visible, key, excluded, available);
+            completion(visible, key, excluded, available, transfer);
         });
     });
 }
@@ -841,7 +968,6 @@ void EACObserveState(id state) {
         unsigned tag = atomic_load(&generation);
         dispatch_async(work, ^{
             if (tag != atomic_load(&generation)) return;
-            if (activeTag != tag) decodeFailed = NO;
             activeTag = tag;
             BOOL switched = ![key isEqual:current];
             if (switched || (info && ![currentInfo isEqual:info])) {

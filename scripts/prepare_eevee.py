@@ -32,7 +32,7 @@ def stage(root):
     bridge = c / "EACBridge"
     bridge.mkdir()
     (c / "EAC").mkdir()
-    for name in ("EACSync.c", "EACSync.h", "EACCatalog.h", "EACCatalog.m", "EACStorage.h", "EACStorage.m", "EACNative.m", "EACOverlay.m", "EACPlayer.h", "EACNative.h", "EACBridge.h"):
+    for name in ("EACSync.c", "EACSync.h", "EACCatalog.h", "EACCatalog.m", "EACStorage.h", "EACStorage.m", "EACDecoder.h", "EACDecoder.m", "EACNative.m", "EACOverlay.m", "EACPlayer.h", "EACNative.h", "EACBridge.h"):
         destination = bridge if name == "EACBridge.h" else c / "EAC"
         shutil.copyfile(ROOT / "Sources" / name, destination / name)
     (bridge / "module.modulemap").write_text('module EACBridge { header "EACBridge.h" export * }\n')
@@ -45,7 +45,7 @@ def stage(root):
     # Feather installs the dependencies inside the app. Theos rootless
     # otherwise emits only jailbreak locations in the tweak's LC_RPATH.
     replace(mk, "EeveeSpotify_FRAMEWORKS = AudioToolbox",
-            "EeveeSpotify_FRAMEWORKS = AudioToolbox AVFoundation MediaPlayer\n"
+            "EeveeSpotify_FRAMEWORKS = AudioToolbox AVFoundation MediaPlayer CoreMedia\n"
             "EeveeSpotify_LDFLAGS += -Xlinker -rpath -Xlinker @executable_path/Frameworks")
     # A standalone metallib next to a dylib is ignored by Feather.
     replace(k / "KaraokeMetalBackgroundView.swift",

@@ -15,3 +15,19 @@ static inline BOOL EACValidTrackKey(NSString *key) {
 // Called only on the serial worker for EACNative's private cache.
 BOOL EACMakeRoom(NSURL *folder, NSSet *protectedNames, uint64_t limit, uint64_t incoming);
 unsigned EACRetryDelay(unsigned failures);
+
+typedef struct { uint64_t bytes; unsigned tracks; } EACCacheStats;
+EACCacheStats EACMeasureCache(NSURL *folder);
+unsigned EACCacheSizeMB(NSInteger requested);
+BOOL EACIsMP4(NSURL *file);
+NSURL *EACAudioPath(NSURL *folder, NSString *key, BOOL mp4);
+NSURL *EACCachedAudio(NSURL *folder, NSString *key);
+
+typedef struct { int64_t bytes; double stamp, speed; } EACMeter;
+void EACMeasureSpeed(EACMeter *meter, int64_t received, double now);
+int EACSignal(double bytesPerSecond);
+NSString *EACProgressText(int64_t received, int64_t expected, double speed);
+
+typedef NS_ENUM(unsigned, EACRecovery) { EACNoRetry, EACManualRetry, EACAutoRetry };
+NSString *EACDownloadProblem(NSURL *url, NSHTTPURLResponse *response, NSError *error,
+                             uint64_t bytes, NSUInteger limit, EACRecovery *action);

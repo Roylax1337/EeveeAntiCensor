@@ -22,7 +22,9 @@ typedef enum {
 } EACCatalogResult;
 typedef void (^EACCatalogCompletion)(EACCatalogResult result);
 void EACRefreshCatalog(EACCatalogCompletion _Nonnull completion);
-void EACReadStatus(void (^ _Nonnull completion)(EACStatus status));
+void EACReadStatus(void (^ _Nonnull completion)(EACStatus status, NSString * _Nullable detail, int signal));
+void EACReadCache(void (^ _Nonnull completion)(unsigned limitMB, uint64_t bytes, unsigned tracks));
+void EACSetCacheLimit(unsigned limitMB);
 void EACStartUI(void);
 void EACRowLayout(id _Nonnull row);
 void EACRowWillReuse(id _Nonnull row);

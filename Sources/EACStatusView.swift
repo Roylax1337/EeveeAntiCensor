@@ -53,9 +53,77 @@ private struct EACCatalogMenu: View {
     }
 }
 
+private struct EACCacheMenu: View {
+    private let sizes: [UInt32] = [256, 512, 1024, 2048, 4096]
+    @State private var limit: UInt32 = 256
+    @State private var bytes: UInt64 = 0
+    @State private var tracks: UInt32 = 0
+    @State private var reading = true
+
+    private func refresh() {
+        reading = true
+        EACReadCache { size, used, count in
+            limit = size
+            bytes = used
+            tracks = count
+            reading = false
+        }
+    }
+
+    private func trackCount(_ n: Int) -> String {
+        if !(11...14).contains(n % 100) {
+            if n % 10 == 1 { return "\(n) трек" }
+            if (2...4).contains(n % 10) { return "\(n) трека" }
+        }
+        return "\(n) треков"
+    }
+
+    private func option(_ size: UInt32) -> String {
+        // Start with 4 MiB per song until a few actual downloads are available.
+        let average = tracks >= 5 && bytes > 0 ? Double(bytes) / Double(tracks) : 4 * 1048576.0
+        let capacity = Int((Double(size) * 1048576 / average).rounded(.down))
+        let label = size < 1024 ? "\(size) МБ" : "\(size / 1024) ГБ"
+        return "\(label) · ≈ \(trackCount(capacity))"
+    }
+
+    var body: some View {
+        Menu {
+            Section(header: Text("Занято \(bytes / 1048576) МБ · \(trackCount(Int(tracks)))")) {
+                ForEach(sizes, id: \.self) { size in
+                    Button {
+                        guard size != limit else { return }
+                        EACSetCacheLimit(size)
+                        refresh()
+                    } label: {
+                        if limit == size {
+                            Label(option(size), systemImage: "checkmark")
+                        } else {
+                            Text(option(size))
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 0) {
+                SettingsLabel(title: "Кеш замен", subtitle: reading ? "Подсчёт…" : option(limit),
+                              icon: "internaldrive.fill", color: .blue)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .disabled(reading)
+        .onAppear(perform: refresh)
+    }
+}
+
 struct EACStatusView: View {
     @State private var status = EACStatus(catalogCount: 0, phase: EACWaiting)
     @State private var reading = false
+    @State private var detail: String?
+    @State private var signal: Int32 = 0
     private static let version = "@EAC_VERSION@"
     @State private var checkingCatalog = false
     @State private var catalogMessage = "Автопроверка при запуске · 12 ч"
@@ -86,7 +154,9 @@ struct EACStatusView: View {
         switch status.phase {
         case EACReplacing: return ("Подмена активна", "waveform", .green)
         case EACSyncing: return ("Поиск совпадения звука", "waveform", .blue)
-        case EACDownloading: return ("Загрузка оригинала…", "arrow.down.circle.fill", .blue)
+        case EACDownloading:
+            let tint: Color = signal == 3 ? .green : signal == 2 ? .yellow : signal == 1 ? .red : .secondary
+            return ("Загрузка оригинала…", "cellularbars", tint)
         case EACDownloadFailed: return ("Ошибка загрузки оригинала", "exclamationmark.triangle.fill", .orange)
         case EACDecodeFailed: return ("Не удалось прочитать аудио", "exclamationmark.triangle.fill", .orange)
         case EACUnsupported: return ("Проверь скорость 1× и аудиовыход", "speaker.slash.fill", .orange)
@@ -100,8 +170,10 @@ struct EACStatusView: View {
     private func refresh() {
         guard !reading else { return }
         reading = true
-        EACReadStatus { snapshot in
+        EACReadStatus { snapshot, message, strength in
             status = snapshot
+            detail = message
+            signal = strength
             reading = false
         }
     }
@@ -172,10 +244,12 @@ struct EACStatusView: View {
                     EACExclusionsView()
                 }
                 .disabled(status.phase == EACConflict)
+                EACCacheMenu()
+                    .disabled(status.phase == EACConflict)
             }
 
             Section(header: Text("Состояние")) {
-                SettingsLabel(title: item.label, icon: item.icon, color: item.color)
+                SettingsLabel(title: item.label, subtitle: detail, icon: item.icon, color: item.color)
                 EACCatalogMenu(subtitle: catalogLabel)
                 Button(action: checkCatalog) {
                     SettingsLabel(title: "Обновить каталог",

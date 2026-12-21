@@ -825,7 +825,7 @@ static void styleList(UIScrollView *list) {
     self.pill.layer.shadowRadius = 4;
     self.caption = [UILabel new];
     self.caption.textColor = UIColor.whiteColor;
-    self.caption.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    self.caption.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightSemibold];
     self.caption.adjustsFontSizeToFitWidth = YES;
     self.caption.minimumScaleFactor = .85;
     self.symbol = [UIImageView new];
@@ -871,6 +871,9 @@ static void styleList(UIScrollView *list) {
 @property(nonatomic) BOOL reading;
 @property(nonatomic, copy) NSString *menuID;
 @property(nonatomic) BOOL menuExcluded;
+@property(nonatomic, strong) EACTransferInfo *transfer;
+@property(nonatomic, copy) NSString *menuReason;
+@property(nonatomic) NSUInteger menuRetryID;
 @end
 
 @implementation EACOverlay
@@ -893,14 +896,30 @@ static void styleList(UIScrollView *list) {
     spotify.state = enabled ? UIMenuElementStateOff : UIMenuElementStateOn;
     UIMenu *modes = [UIMenu menuWithTitle:@"Для всех треков" image:nil identifier:nil
         options:UIMenuOptionsDisplayInline children:@[replace, spotify]];
-    if (!key) return modes;
-    UIAction *toggle = [UIAction actionWithTitle:excluded ? @"Убрать из исключений" : @"Исключить этот трек"
-        image:[UIImage systemImageNamed:excluded ? @"plus.circle" : @"minus.circle"]
-        identifier:nil handler:^(__unused UIAction *action) {
-        EACSetTrackExcluded(key, !excluded);
-        [weak tick];
-    }];
-    return [UIMenu menuWithTitle:@"AntiCensor" children:@[toggle, modes]];
+    NSMutableArray<UIMenuElement *> *items = [NSMutableArray array];
+    NSUInteger token = self.menuRetryID;
+    BOOL catalogRetry = self.transfer.catalogRetry;
+    if (self.menuReason && ((key && token) || catalogRetry)) {
+        [items addObject:[UIAction actionWithTitle:@"Повторить попытку"
+            image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(__unused UIAction *action) {
+            if (catalogRetry) {
+                EACRefreshCatalog(^(__unused EACCatalogResult result) { [weak tick]; });
+            } else {
+                EACRetryAudio(key, token);
+                [weak tick];
+            }
+        }]];
+    }
+    if (key) {
+        [items addObject:[UIAction actionWithTitle:excluded ? @"Убрать из исключений" : @"Исключить этот трек"
+            image:[UIImage systemImageNamed:excluded ? @"plus.circle" : @"minus.circle"]
+            identifier:nil handler:^(__unused UIAction *action) {
+            EACSetTrackExcluded(key, !excluded);
+            [weak tick];
+        }]];
+    }
+    [items addObject:modes];
+    return [UIMenu menuWithTitle:self.menuReason ?: @"AntiCensor" children:items];
 }
 
 - (void)paint:(EACStatus)status track:(NSString *)key excluded:(BOOL)excluded {
@@ -924,6 +943,19 @@ static void styleList(UIScrollView *list) {
                status.phase == EACDownloadFailed ? @"Сбой загрузки" : @"Сбой аудио";
         symbol = @"exclamationmark.triangle.fill";
         color = UIColor.systemOrangeColor;
+    } else if (status.phase == EACDownloading && self.transfer.caption) {
+        text = self.transfer.caption;
+        if (self.transfer.reason) {
+            symbol = @"clock.arrow.circlepath";
+            color = UIColor.systemOrangeColor;
+        } else {
+            symbol = @"cellularbars";
+            switch (self.transfer.signal) {
+                case 1: color = UIColor.systemRedColor; break;
+                case 2: color = UIColor.systemYellowColor; break;
+                case 3: color = UIColor.systemGreenColor; break;
+            }
+        }
     } else if (status.phase == EACSyncing || status.phase == EACDownloading || status.catalogCount == 0) {
         BOOL sync = status.phase == EACSyncing;
         text = sync ? @"Синхронизация" : @"Загрузка";
@@ -948,8 +980,13 @@ static void styleList(UIScrollView *list) {
     self.mini.textColor = status.phase == EACReplacing ? color : accent();
     self.mini.accessibilityLabel = [@"AntiCensor · " stringByAppendingString:text];
     if (!self.button) self.button = [[EACModeButton alloc] initWithFrame:CGRectZero];
+    NSString *reason = (enabled && !excluded) ? self.transfer.reason : nil;
+    NSUInteger token = reason ? self.transfer.retryID : 0;
     if (!self.button.menu || self.button.selected != enabled || self.menuExcluded != excluded ||
+        self.menuRetryID != token || (self.menuReason != reason && ![self.menuReason isEqual:reason]) ||
         (self.menuID != key && ![self.menuID isEqual:key])) {
+        self.menuReason = reason;
+        self.menuRetryID = token;
         self.menuID = key;
         self.menuExcluded = excluded;
         self.button.selected = enabled;
@@ -957,11 +994,14 @@ static void styleList(UIScrollView *list) {
     }
     if (![self.button.caption.text isEqual:text]) {
         self.button.caption.text = text;
-        self.button.symbol.image = [UIImage systemImageNamed:symbol withConfiguration:
-            [UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold]];
+        UIImageSymbolConfiguration *configuration =
+            [UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold];
+        self.button.symbol.image = [UIImage systemImageNamed:symbol withConfiguration:configuration] ?:
+            [UIImage systemImageNamed:@"antenna.radiowaves.left.and.right" withConfiguration:configuration];
     }
     self.button.symbol.tintColor = color;
-    self.button.accessibilityLabel = self.mini.accessibilityLabel;
+    self.button.accessibilityLabel = reason ?
+        [self.mini.accessibilityLabel stringByAppendingFormat:@" · %@", reason] : self.mini.accessibilityLabel;
 }
 
 - (void)showMini:(UIView *)bar {
@@ -1054,7 +1094,8 @@ static CGFloat distanceToCenter(UIView *art, UIWindow *window) {
     CGRect b = [anchor convertRect:anchor.bounds toView:host];
     CGFloat preferred = ceil(self.button.caption.intrinsicContentSize.width) +
                         (self.button.fallback.hidden ? 65 : 87);
-    CGFloat width = MAX(96, preferred);
+    BOOL showingProgress = [self.button.caption.text isEqual:self.transfer.caption];
+    CGFloat width = MAX(showingProgress ? 190 : 96, preferred);
     width = MIN(width, CGRectGetWidth(host.bounds)-32);
     if (art) width = MIN(width, CGRectGetWidth(b)-24);
     CGRect f = CGRectMake(CGRectGetMaxX(b)-width-12, CGRectGetMaxY(b)-50, width, 44);
@@ -1158,8 +1199,9 @@ static CGFloat distanceToCenter(UIView *art, UIWindow *window) {
             if (!window.isKeyWindow || window.windowLevel != UIWindowLevelNormal) continue;
             self.reading = YES;
             __weak UIWindow *screen = window;
-            EACReadPlayerStatus(^(EACStatus status, NSString *key, bool excluded, bool available) {
+            EACReadPlayerStatus(^(EACStatus status, NSString *key, bool excluded, bool available, EACTransferInfo *info) {
                 self.reading = NO;
+                self.transfer = info;
                 UIWindow *live = screen;
                 if (live.isKeyWindow && app.applicationState == UIApplicationStateActive && status.phase != EACConflict)
                     [self render:status window:live track:key excluded:excluded available:available];
