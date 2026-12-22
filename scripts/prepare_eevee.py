@@ -10,8 +10,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 EEVEE_VERSION = "7.5.1"
-REV = "85d61ac2efffbdc5e0c5298e692fca74ef797f63"
-DIGEST = "73fc75e1df5cb4a039b1df1ea99bccec484bea393fd20e165c405c7bac26e40e"
+REV = "f733e46063398fd64e86e7e520cb51652aead8af"
+DIGEST = "439b2038461dd5aae5eae3aaa34ee8ae2fb1f7e93a91a6e524a93236081b34fb"
 
 
 def replace(path, old, new):
