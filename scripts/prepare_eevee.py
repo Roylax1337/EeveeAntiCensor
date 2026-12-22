@@ -58,7 +58,7 @@ def library_supported(c, signatures=LIBRARY_API):
     return True
 
 
-def stage(root):
+def stage(root, native=False):
     c = root / "Sources/EeveeSpotifyC"
     k = root / "Sources/EeveeSpotify/Karaoke"
     bridge = c / "EACBridge"
@@ -89,15 +89,40 @@ def stage(root):
         replace(mk, marker, marker + "-ISources/EeveeSpotifyC/EACBridge ")
     # Feather installs the dependencies inside the app. Theos rootless
     # otherwise emits only jailbreak locations in the tweak's LC_RPATH.
-    replace(mk, "EeveeSpotify_FRAMEWORKS = AudioToolbox",
-            "EeveeSpotify_FRAMEWORKS = AudioToolbox AVFoundation MediaPlayer CoreMedia Network\n"
-            "EeveeSpotify_LDFLAGS += -Xlinker -rpath -Xlinker @executable_path/Frameworks")
-    # A standalone metallib next to a dylib is ignored by Feather.
-    replace(k / "KaraokeMetalBackgroundView.swift",
-            'let metallibPath = "/Library/MobileSubstrate/DynamicLibraries/KaraokeBackgroundShader.metallib"',
-            'let metallibPath = Bundle.main.path(forResource: "KaraokeBackgroundShader", '
-            'ofType: "metallib", inDirectory: "EeveeSpotify.bundle")\n'
-            '            ?? "/Library/MobileSubstrate/DynamicLibraries/KaraokeBackgroundShader.metallib"')
+        replace(mk, "EeveeSpotify_FRAMEWORKS = AudioToolbox",
+            "EeveeSpotify_FRAMEWORKS = AudioToolbox AVFoundation MediaPlayer CoreMedia Network")
+
+    if not native:
+        replace(mk, "EeveeSpotify_FRAMEWORKS = AudioToolbox AVFoundation MediaPlayer CoreMedia Network",
+                "EeveeSpotify_FRAMEWORKS = AudioToolbox AVFoundation MediaPlayer CoreMedia Network\n"
+                "EeveeSpotify_LDFLAGS += -Xlinker -rpath -Xlinker @executable_path/Frameworks")
+
+        replace(k / "KaraokeMetalBackgroundView.swift",
+                'let metallibPath = "/Library/MobileSubstrate/DynamicLibraries/KaraokeBackgroundShader.metallib"',
+                'let metallibPath = Bundle.main.path(forResource: "KaraokeBackgroundShader", '
+                'ofType: "metallib", inDirectory: "EeveeSpotify.bundle")\n'
+                '            ?? "/Library/MobileSubstrate/DynamicLibraries/KaraokeBackgroundShader.metallib"')
+    else:
+        control = root / "control"
+
+        replace(control, "Package: com.eevee.spotify",
+                "Package: com.roylax1337.eeveeanticensor")
+
+        replace(control, "Name: EeveeSpotify",
+                "Name: EeveeAntiCensor")
+
+        replace(control, f"Version: {EEVEE_VERSION}",
+                f"Version: {version().replace('-', '~')}")
+
+        replace(control, "Maintainer: jaydenjcpy",
+                "Maintainer: Roylax1337")
+
+        replace(control,
+                "Description: A tweak to get Spotify Premium for free, just like Spotilife",
+                "Description: EeveeSpotify with AntiCensor audio replacement")
+
+        with control.open("a") as f:
+            f.write("\nConflicts: com.eevee.spotify\n")
     startup = root / "Sources/EeveeSpotify/Tweak.x.swift"
     replace(startup, "import EeveeSpotifyC", "import EeveeSpotifyC\nimport EACBridge")
     shutil.copyfile(ROOT / "Sources/EACRows.x.swift", startup.with_name("EACRows.x.swift"))
@@ -157,6 +182,7 @@ def main():
     parser.add_argument("--check-source", type=Path, help="Dry-run integration on an unpacked Eevee checkout")
     parser.add_argument("archive", nargs="?", type=Path)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--native", action="store_true")
     args = parser.parse_args()
     if args.check_source:
         if args.archive or args.output:
@@ -176,7 +202,7 @@ def main():
         with tarfile.open(args.archive) as source:
             source.extractall(tmp, filter="data")
         tree = Path(tmp) / ("EeveeSpotifyReincarnated-" + REV)
-        stage(tree)
+        stage(tree, native=args.native)
         tree.rename(args.output)
 
 
