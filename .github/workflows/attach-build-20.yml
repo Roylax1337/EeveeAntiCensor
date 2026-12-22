@@ -1,0 +1,35 @@
+name: Attach verified build 20 to release draft
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  upload:
+    if: >-
+      github.repository_id == '1495111744' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Check pinned artifact and attach to release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=Roylax1337/EeveeAntiCensor
+          release=492755085
+          gh api "repos/$repo/releases/$release" | jq -e '.draft and .target_commitish == "736793d331773085c06d94a3927cc07db3e97472" and .tag_name == "v1.0.0-beta.16"'
+          gh api "repos/$repo/actions/artifacts/17540942786/zip" > package.zip
+          echo "ae3a65b33fb91be4109353cd0ea9e2ba664a4c653370f02d1e2ef23a17c92cd9  package.zip" | sha256sum -c -
+          file=EeveeAntiCensor-1.0.0-beta.16.deb
+          unzip -q package.zip "$file" "$file.sha256"
+          echo "3decc8f71725d47762681a23314184456e0efa45fe3fcf77ce9dd68e3183df6f  $file" | sha256sum -c -
+          sha256sum -c "$file.sha256"
+          for asset in "$file" "$file.sha256"; do
+            curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \
+              --data-binary "@$asset" "https://uploads.github.com/repos/$repo/releases/$release/assets?name=$asset" | jq -e '.state == "uploaded"'
+          done
