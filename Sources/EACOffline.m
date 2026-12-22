@@ -2,10 +2,7 @@
 #import "EACCatalog.h"
 #import "EACLibrary.h"
 #import "EACQueue.h"
-#import <AudioToolbox/AudioToolbox.h>
-#import <Network/Network.h>
-#import <UIKit/UIKit.h>
-
+static NSString *const playedKey = @"EACOfflineKeepPlayed";
 static NSString *const autoKey = @"EACOfflineAutomatic";
 static NSString *const cellularKey = @"EACOfflineAllowCellular";
 
@@ -20,10 +17,9 @@ static EACOfflineStatus state;
 static NSArray<NSString *> *ids;
 static NSMutableSet *sources;
 static NSURLSessionDownloadTask *task;
-static NSUInteger epoch, schedule;
+static NSUInteger epoch, schedule, playbackRevision;
 static unsigned consecutiveErrors, metadataErrors;
 static BOOL repeatScan, wifi, networkKnown;
-static nw_path_monitor_t monitor;
 static double lastRead;
 
 NSURL *EACSavedDirectory(void) { return state.available ? saved : nil; }
@@ -32,11 +28,12 @@ NSURL *EACSavedIndex(void) { return [saved URLByAppendingPathComponent:@"catalog
 void EACOfflineInvalidated(void) { ++state.revision; }
 
 void EACOfflineTrack(NSString *sid, NSURL *url) {
+    if (![current isEqual:sid] || ![currentKey isEqual:url.lastPathComponent]) ++playbackRevision;
     current = sid;
     currentKey = url.lastPathComponent;
 }
 
-static void start(void);
+static void start(BOOL checkOnly);
 static void next(void);
 
 static void cancelRequest(void) {
@@ -65,7 +62,7 @@ static void automaticScan(BOOL changed) {
     if (!changed && lastRead && NSProcessInfo.processInfo.systemUptime - lastRead < 900) return;
     NSUInteger token = ++schedule;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), worker, ^{
-        if (token == schedule && !state.running && state.automatic) start();
+        if (token == schedule && !state.running && state.automatic) start(NO);
     });
 }
 
@@ -93,7 +90,7 @@ static void advance(void) {
 }
 
 void EACOfflineExcluded(NSString *sid) {
-    if (!state.running || state.checked >= ids.count || ![ids[state.checked] isEqual:sid]) return;
+    if (!state.running || state.checked >= ids.count || ![[ids objectAtIndex:state.checked] isEqual:sid]) return;
     cancelRequest();
     advance();
 }
@@ -111,24 +108,40 @@ void EACOfflineYield(void) {
     deferTrack();
 }
 
-static BOOL canDownload(void) {
-    NSNumber *free = nil;
-    [saved getResourceValue:&free forKey:NSURLVolumeAvailableCapacityKey error:nil];
-    return free && free.unsignedLongLongValue >= 532ULL * 1024 * 1024;
-}
-
 static BOOL saveFile(NSURL *file, NSString *key) {
     if (!file.isFileURL || !state.available) return NO;
-    // Reject HTML and other non-audio responses, including HTTP 200 errors.
-    // Fragmented MP4 may lack a packet count until decoded by AVFoundation.
-    if (!EACIsMP4(file)) {
-        AudioFileID audio = NULL;
-        if (AudioFileOpenURL((__bridge CFURLRef)file, kAudioFileReadPermission, 0, &audio)) return NO;
-        AudioFileClose(audio);
-    }
+    if (!EACOfflineAudioFile(file)) return NO;
     if (!EACSaveAudio(file, saved, key)) return NO;
     ++state.revision;
     return YES;
+}
+
+// Triggered by PCM installation, including after a seek or route change.
+// A prefetch or a failed sync never qualifies. No IO in the render callback.
+static void waitForReplacement(NSUInteger revision) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), worker, ^{
+        if (revision != playbackRevision || !state.keepPlayed || !state.enabled || !state.available ||
+            [excluded containsObject:current]) return;
+        EACPhase phase = EACOfflinePlaybackPhase();
+        if (phase == EACWaitingAudio || phase == EACSyncing) {
+            waitForReplacement(revision);
+            return;
+        }
+        if (phase != EACReplacing || EACCachedAudio(saved, currentKey)) return;
+        NSURL *file = EACCachedAudio(cache, currentKey);
+        if (!file) return;
+        if (!EACOfflineHasSpace(saved)) {
+            if (!state.running) message = @"Мало места для автосохранения";
+            return;
+        }
+        if (!saveFile(file, currentKey) && !state.running) message = @"Не удалось сохранить текущую замену";
+    });
+}
+
+void EACOfflinePlaybackChanged(BOOL installed) {
+    NSUInteger revision = ++playbackRevision;
+    if (installed && state.keepPlayed && state.enabled && state.available && current && currentKey)
+        waitForReplacement(revision);
 }
 
 static void useSource(NSURL *url) {
@@ -149,7 +162,7 @@ static void useSource(NSURL *url) {
         advance();
         return;
     }
-    if (!canDownload()) {
+    if (!EACOfflineHasSpace(saved)) {
         stop(@"Недостаточно места. Оставляем свободными 512 МБ");
         return;
     }
@@ -157,7 +170,7 @@ static void useSource(NSURL *url) {
     task = EACOfflineFetch(url, state.wifiOnly, ^(NSURL *file, NSString *problem, EACRecovery recovery) {
         if (token != epoch) return;
         task = nil;
-        if (!EACReplacementEnabled() || [excluded containsObject:ids[state.checked]]) {
+        if (!EACReplacementEnabled() || [excluded containsObject:[ids objectAtIndex:state.checked]]) {
             advance();
             return;
         }
@@ -184,13 +197,13 @@ static void next(void) {
         if (again) automaticScan(YES);
         return;
     }
-    NSString *sid = ids[state.checked];
+    NSString *sid = [ids objectAtIndex:state.checked];
     if ([excluded containsObject:sid]) { advance(); return; }
     if (EACPlayerDownloading()) { deferTrack(); return; }
     NSURL *direct = [catalog lookup:sid title:nil artists:nil];
     if (direct) { useSource(direct); return; }
     // A companion without metadata support can still supply exact IDs.
-    if (metadataErrors >= 3) { ++state.failed; advance(); return; }
+    if (state.idOnly) { advance(); return; }
     NSUInteger token = ++epoch;
     dispatch_async(dispatch_get_main_queue(), ^{
         EACLibraryMetadata(sid, ^(NSDictionary *info, BOOL unavailable) {
@@ -198,23 +211,25 @@ static void next(void) {
                 if (token != epoch) return;
                 metadataErrors = unavailable ? metadataErrors + 1 : 0;
                 if (unavailable) ++state.failed;
-                useSource([catalog lookup:sid title:info[@"title"] artists:info[@"artists"]]);
+                if (metadataErrors >= 3) state.idOnly = YES;
+                useSource([catalog lookup:sid title:[info objectForKey:@"title"] artists:[info objectForKey:@"artists"]]);
             });
         });
     });
 }
 
-static void start(void) {
-    if (state.running || !state.available || !state.enabled) return;
-    if (!catalog) { message = @"Дождитесь загрузки каталога"; return; }
-    if (state.wifiOnly && !wifi) { message = @"Для загрузки нужен Wi-Fi"; return; }
+static void start(BOOL checkOnly) {
+    if (state.running || !state.available || !state.bridge || (!state.enabled && !checkOnly)) return;
+    if (!checkOnly && !catalog) { message = @"Дождитесь загрузки каталога"; return; }
+    if (!checkOnly && state.wifiOnly && !wifi) { message = @"Для загрузки нужен Wi-Fi"; return; }
     ++schedule;
     state.running = YES;
     state.total = state.checked = state.saved = state.failed = 0;
     metadataErrors = consecutiveErrors = 0;
+    state.idOnly = !EACLibraryHasMetadata();
     message = @"Чтение списка загрузок…";
     NSUInteger token = ++epoch;
-    NSSet *skip = [excluded copy];
+    NSSet *skip = checkOnly ? nil : [excluded copy];
     dispatch_async(dispatch_get_main_queue(), ^{
         EACLibraryRead(^(NSArray *uris) {
             // Validate and deduplicate large libraries off both the main
@@ -223,7 +238,12 @@ static void start(void) {
                 NSArray *snapshot = EACDownloadedIDs(uris, skip);
                 dispatch_async(worker, ^{
                     if (token != epoch) return;
-                    if (!snapshot) { stop(@"Список загрузок недоступен. Повторите позже"); return; }
+                    state.library = snapshot != nil;
+                    if (!snapshot) { stop(@"Нет доступа к списку Pixie. Можно повторить позже"); return; }
+                    if (checkOnly) {
+                        stop([NSString stringWithFormat:@"Pixie · скачанных треков %lu", (unsigned long)snapshot.count]);
+                        return;
+                    }
                     ids = snapshot;
                     lastRead = NSProcessInfo.processInfo.systemUptime;
                     state.total = (unsigned)ids.count;
@@ -240,44 +260,31 @@ void EACOfflineInit(dispatch_queue_t queue, NSURL *folder, NSSet *exclusions) {
     worker = queue;
     cache = folder;
     excluded = exclusions;
-    NSFileManager *fm = NSFileManager.defaultManager;
-    NSURL *root = [fm URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
-    NSURL *dir = [root URLByAppendingPathComponent:@"EACOffline" isDirectory:YES];
-    NSDictionary *attrs = @{NSFileProtectionKey:NSFileProtectionCompleteUntilFirstUserAuthentication};
-    if (!dir || ![fm createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:attrs error:nil] ||
-        ![dir setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil]) return;
-    saved = dir;
+    saved = EACOfflineDirectory();
+    if (!saved) return;
     state.available = YES;
     state.enabled = EACReplacementEnabled();
-    state.automatic = [NSUserDefaults.standardUserDefaults boolForKey:autoKey];
+    state.bridge = EACLibrarySupported();
+    state.automatic = state.bridge && [NSUserDefaults.standardUserDefaults boolForKey:autoKey];
+    state.keepPlayed = [NSUserDefaults.standardUserDefaults boolForKey:playedKey];
+    state.idOnly = !EACLibraryHasMetadata();
     state.wifiOnly = ![NSUserDefaults.standardUserDefaults boolForKey:cellularKey];
-    monitor = nw_path_monitor_create();
-    nw_path_monitor_set_queue(monitor, worker);
-    nw_path_monitor_set_update_handler(monitor, ^(nw_path_t path) {
-        BOOL connected = nw_path_get_status(path) == nw_path_status_satisfied &&
-                         nw_path_uses_interface_type(path, nw_interface_type_wifi) && !nw_path_is_expensive(path);
+    EACOfflineWatch(worker, ^(BOOL connected) {
         if (networkKnown && connected == wifi) return;
         networkKnown = YES;
         wifi = connected;
         if (!state.wifiOnly) return;
         if (!wifi && state.running) stop(@"Wi-Fi отключён. Сохранённые файлы остались на устройстве");
         if (wifi) automaticScan(YES);
-    });
-    nw_path_monitor_start(monitor);
+    }, ^{ automaticScan(NO); });
     dispatch_async(dispatch_get_main_queue(), ^{
         EACLibraryObserve(^{ dispatch_async(worker, ^{ automaticScan(YES); }); });
-        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
-            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-                dispatch_async(worker, ^{ automaticScan(NO); });
-            }];
     });
 }
 
 void EACReadOffline(void (^completion)(EACOfflineStatus, NSString *, NSString *)) {
-    BOOL available = EACLibraryAvailable();
     dispatch_async(EACOfflineWorker(), ^{
         EACOfflineStatus snapshot = state;
-        snapshot.library = available;
         NSString *label = !saved ? @"Хранилище недоступно" : message ?: @"Готово";
         NSString *sid = nil;
         if (state.available && state.enabled && !state.running && currentKey) {
@@ -303,15 +310,25 @@ void EACOfflinePerform(EACOfflineAction action, NSString *sid) {
         if (!state.available) return;
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
         switch (action) {
-            case EACScanDownloads: start(); break;
+            case EACCheckLibrary: start(YES); break;
+            case EACScanDownloads: start(NO); break;
             case EACStopScan: stop(@"Остановлено"); break;
             case EACSaveCurrent:
                 if (state.running || !state.enabled || ![current isEqual:sid] || !currentKey) return;
                 message = saveFile(EACCachedAudio(cache, currentKey), currentKey)
                           ? @"Замена сохранена" : @"Не удалось сохранить текущую замену";
                 break;
+            case EACKeepPlayedOn:
+            case EACKeepPlayedOff:
+                state.keepPlayed = action == EACKeepPlayedOn;
+                [defaults setBool:state.keepPlayed forKey:playedKey];
+                EACOfflinePlaybackChanged(YES);
+                break;
             case EACClearSaved:
                 stop(nil);
+                ++playbackRevision;
+                state.keepPlayed = NO;
+                [defaults setBool:NO forKey:playedKey];
                 state.automatic = NO;
                 [defaults setBool:NO forKey:autoKey];
                 state.total = state.checked = state.saved = state.failed = 0;

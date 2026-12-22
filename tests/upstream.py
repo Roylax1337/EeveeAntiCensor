@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from prepare_eevee import library_supported, replace
+from prepare_eevee import LIBRARY_METADATA, library_supported, replace
 
 
 class Compatibility(unittest.TestCase):
@@ -37,6 +37,12 @@ class Compatibility(unittest.TestCase):
         self.assertFalse(library_supported(self.root))
         self.header.unlink()
         self.assertFalse(library_supported(self.root))
+
+    def test_metadata_change_preserves_id_only_downloads(self):
+        self.assertTrue(library_supported(self.root, (LIBRARY_METADATA,)))
+        self.header.write_text(self.header.read_text().replace("NSDictionary", "id"))
+        self.assertFalse(library_supported(self.root, (LIBRARY_METADATA,)))
+        self.assertTrue(library_supported(self.root))
 
     def test_no_implementation(self):
         self.provider.write_text("/* " + self.provider.read_text() + " */")

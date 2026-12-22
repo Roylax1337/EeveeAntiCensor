@@ -157,10 +157,14 @@ private struct EACOfflineView: View {
     }
 
     private var libraryNote: String {
-        if !status.library {
-            return "Pixie недоступен. Можно сохранить текущую замену после её загрузки в плеере."
+        if !status.bridge {
+            return "В этой версии Eevee нет совместимого интерфейса списка загрузок. Сохранение при прослушивании работает отдельно."
         }
-        return "Проверяются скачанные в Spotify треки, кроме исключений. Автосохранение проверяет список при запуске и возврате в приложение. Ограничение Wi-Fi действует только на массовую загрузку."
+        if !status.library {
+            return "Проверка читает только список уже скачанных треков. Для сохранения при прослушивании Pixie не нужен."
+        }
+        let note = status.idOnly ? "Доступен только поиск по ID. " : ""
+        return note + "Проверяются скачанные в Spotify треки, кроме исключений. Автосохранение проверяет список при запуске и возврате в приложение. Ограничение Wi-Fi действует только на массовую загрузку."
     }
 
     var body: some View {
@@ -170,6 +174,11 @@ private struct EACOfflineView: View {
             )) {
                 SettingsLabel(title: "Сохранённые замены", subtitle: status.running ? "Обновление…" : size,
                               icon: "internaldrive.fill", color: .blue)
+                SettingsToggle(title: "Сохранять при прослушивании", subtitle: "После синхронизации, из кеша",
+                               icon: "waveform", color: EeveeTheme.accent,
+                               isOn: Binding(get: { status.keepPlayed },
+                                             set: { perform($0 ? EACKeepPlayedOn : EACKeepPlayedOff) }))
+                    .disabled(!status.available || (!status.keepPlayed && !status.enabled))
                 Button { perform(EACSaveCurrent) } label: {
                     SettingsLabel(title: status.currentSaved ? "Текущая замена сохранена" : "Сохранить текущую замену",
                                   subtitle: status.currentSaved ? "На устройстве" : "Из кеша плеера",
@@ -180,7 +189,7 @@ private struct EACOfflineView: View {
             }
             Section(header: Text("Загрузки Spotify"), footer: Text(libraryNote)) {
                 if status.library || status.automatic {
-                    SettingsToggle(title: "Автосохранение", icon: "arrow.triangle.2.circlepath", color: .green,
+                    SettingsToggle(title: "Автосохранение загрузок", icon: "arrow.triangle.2.circlepath", color: .green,
                                    isOn: Binding(get: { status.automatic },
                                                  set: { perform($0 ? EACAutoOn : EACAutoOff) }))
                         .disabled(!status.automatic && (!status.enabled || !status.available))
@@ -193,6 +202,12 @@ private struct EACOfflineView: View {
                     Button { perform(EACStopScan) } label: {
                         SettingsLabel(title: "Остановить", icon: "stop.fill", color: .orange)
                     }
+                } else if status.bridge && !status.library {
+                    Button { perform(EACCheckLibrary) } label: {
+                        SettingsLabel(title: "Проверить список Pixie", subtitle: "Без скачивания файлов",
+                                      icon: "checkmark.circle", color: .blue)
+                    }
+                    .disabled(!status.available)
                 } else if status.library {
                     Button { perform(EACScanDownloads) } label: {
                         SettingsLabel(title: "Скачать доступные замены", icon: "arrow.down.to.line", color: .blue)

@@ -2,6 +2,9 @@
 #if !defined(EAC_LIBRARY_BRIDGE) && __has_include("EACCapabilities.h")
 #import "EACCapabilities.h"
 #endif
+#ifndef EAC_LIBRARY_METADATA
+#define EAC_LIBRARY_METADATA EAC_LIBRARY_BRIDGE
+#endif
 #if EAC_LIBRARY_BRIDGE
 #import "Tweak.h"
 #endif
@@ -11,9 +14,17 @@
 static dispatch_block_t cancelRead;
 static NSUInteger requestID;
 
-BOOL EACLibraryAvailable(void) {
+BOOL EACLibrarySupported(void) {
 #if EAC_LIBRARY_BRIDGE
-    return EeveePixieDownloadsAvailable();
+    return YES;
+#else
+    return NO;
+#endif
+}
+
+BOOL EACLibraryHasMetadata(void) {
+#if EAC_LIBRARY_BRIDGE && EAC_LIBRARY_METADATA
+    return YES;
 #else
     return NO;
 #endif
@@ -33,56 +44,54 @@ void EACLibraryObserve(dispatch_block_t changed) {
 #endif
 }
 
+// Do not query the settings factory. Its first result is cached by Eevee,
+// while the typed read APIs can discover a companion that loaded later.
 void EACLibraryRead(void (^completion)(NSArray *)) {
     EACLibraryCancel();
 #if EAC_LIBRARY_BRIDGE
-    if (EACLibraryAvailable()) {
-        NSUInteger token = requestID;
-        cancelRead = EeveePixieReadDownloadedTrackURIs(^(NSArray *tracks) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (token != requestID) return;
-                ++requestID;
-                cancelRead = nil;
-                completion([tracks isKindOfClass:NSArray.class] ? [tracks copy] : nil);
-            });
-        });
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 45 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    NSUInteger token = requestID;
+    cancelRead = EeveePixieReadDownloadedTrackURIs(^(NSArray *tracks) {
+        dispatch_async(dispatch_get_main_queue(), ^{
             if (token != requestID) return;
-            EACLibraryCancel();
-            completion(nil);
+            ++requestID;
+            cancelRead = nil;
+            completion([tracks isKindOfClass:NSArray.class] ? [tracks copy] : nil);
         });
-        return;
-    }
-#endif
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 45 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (token != requestID) return;
+        EACLibraryCancel();
+        completion(nil);
+    });
+#else
     completion(nil);
+#endif
 }
 
 void EACLibraryMetadata(NSString *sid, void (^completion)(NSDictionary *, BOOL)) {
     EACLibraryCancel();
-#if EAC_LIBRARY_BRIDGE
-    if (EACLibraryAvailable()) {
-        NSUInteger token = requestID;
-        EeveePixieFetchLyricsMetadata([@"spotify:track:" stringByAppendingString:sid], ^(NSDictionary *row) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (token != requestID) return;
-                ++requestID;
-                if (![row isKindOfClass:NSDictionary.class] || [[row objectForKey:@"unavailable"] isEqual:@(YES)]) {
-                    completion(nil, row != nil);
-                    return;
-                }
-                NSString *name = [row objectForKey:@"name"], *artist = [row objectForKey:@"artist_name"];
-                BOOL valid = [name isKindOfClass:NSString.class] && name.length && name.length <= 512 &&
-                             [artist isKindOfClass:NSString.class] && artist.length && artist.length <= 512;
-                completion(valid ? @{@"title":[name copy], @"artists":@[[artist copy]]} : nil, NO);
-            });
-        });
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+#if EAC_LIBRARY_BRIDGE && EAC_LIBRARY_METADATA
+    NSUInteger token = requestID;
+    EeveePixieFetchLyricsMetadata([@"spotify:track:" stringByAppendingString:sid], ^(NSDictionary *row) {
+        dispatch_async(dispatch_get_main_queue(), ^{
             if (token != requestID) return;
             ++requestID;
-            completion(nil, YES);
+            if (![row isKindOfClass:NSDictionary.class] || [[row objectForKey:@"unavailable"] isEqual:@(YES)]) {
+                completion(nil, row != nil);
+                return;
+            }
+            NSString *name = [row objectForKey:@"name"], *artist = [row objectForKey:@"artist_name"];
+            BOOL valid = [name isKindOfClass:NSString.class] && name.length && name.length <= 512 &&
+                         [artist isKindOfClass:NSString.class] && artist.length && artist.length <= 512;
+            completion(valid ? @{@"title":[name copy], @"artists":@[[artist copy]]} : nil, NO);
         });
-        return;
-    }
-#endif
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (token != requestID) return;
+        ++requestID;
+        completion(nil, YES);
+    });
+#else
     completion(nil, YES);
+#endif
 }

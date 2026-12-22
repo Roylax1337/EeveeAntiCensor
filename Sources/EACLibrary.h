@@ -4,7 +4,9 @@
 
 // Main queue only. The optional library provider never owns playback or files.
 // One outstanding request. Cancellation suppresses late replies.
-BOOL EACLibraryAvailable(void);
+// Build-time capability. Runtime availability requires a successful list read.
+BOOL EACLibrarySupported(void);
+BOOL EACLibraryHasMetadata(void);
 void EACLibraryRead(void (^completion)(NSArray *uris));
 void EACLibraryMetadata(NSString *sid, void (^completion)(NSDictionary *info, BOOL unavailable));
 void EACLibraryCancel(void);

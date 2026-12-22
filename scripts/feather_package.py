@@ -103,6 +103,7 @@ def verify_layout(tree):
     blocked = {".ipa", ".app", ".appex", ".p12", ".pfx", ".mobileprovision", ".provisionprofile",
                ".pem", ".key", ".cer", ".mp3", ".m4a", ".flac", ".wav", ".zip", ".deb"}
     for path in tree.rglob("*"):
+        require(path.name.casefold() != "spotifyaudioprobe.dylib", "Unexpected bundled optional module")
         require(not path.is_symlink() and path.suffix.lower() not in blocked, f"Unexpected file: {path}")
     for notice in ("Eevee", "SwiftProtobuf", "Orion", "fishhook", "Sources"):
         path = tree / BUNDLE / "Licenses" / (notice + ".txt")

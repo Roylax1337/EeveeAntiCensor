@@ -111,6 +111,7 @@ static void install(EACDecodedTrack *track, unsigned rate, double seconds, unsig
     atomic_store(&installedOutput, activeOutput);
     atomic_flag_clear(&busy);
     atomic_store(&ready, track != nil && !atomic_load(&spotifyOnly) && tag == atomic_load(&generation));
+    EACOfflinePlaybackChanged(track != nil);
 }
 
 static void stagePreview(NSData *pcm, unsigned rate, unsigned tag, unsigned revision) {
@@ -941,6 +942,10 @@ static EACPhase currentPhase(void) {
     if (!stamp || clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - (stamp & ~UINT64_C(1)) > 500 * NSEC_PER_MSEC)
         return EACWaitingAudio;
     return (stamp & 1) ? EACReplacing : EACSyncing;
+}
+
+EACPhase EACOfflinePlaybackPhase(void) {
+    return currentPhase();
 }
 
 void EACRefreshCatalog(EACCatalogCompletion completion) {

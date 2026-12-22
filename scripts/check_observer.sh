@@ -51,7 +51,7 @@ func checkObserver(_ state: AnyObject, _ queue: AnyObject) {
         let _: UInt32 = snapshot.revision
         EACOfflinePerform(snapshot.wifiOnly ? EACWiFiOnly : EACAnyNetwork, sid)
         EACOfflinePerform(snapshot.automatic ? EACAutoOn : EACAutoOff, nil)
-        for action in [EACScanDownloads, EACSaveCurrent, EACClearSaved, EACStopScan] {
+        for action in [EACCheckLibrary, EACKeepPlayedOn, EACKeepPlayedOff, EACScanDownloads, EACSaveCurrent, EACClearSaved, EACStopScan] {
             EACOfflinePerform(action, sid)
         }
     }

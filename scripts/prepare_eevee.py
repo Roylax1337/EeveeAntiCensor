@@ -30,14 +30,13 @@ def version():
 
 # Only enable the optional adapter for a known typed, implemented interface.
 # On API drift normal playback and local saves still build without Pixie.
+LIBRARY_METADATA = "void EeveePixieFetchLyricsMetadata(NSString *trackURI, void (^completion)(NSDictionary *_Nullable metadata));"
 LIBRARY_API = (
-    "BOOL EeveePixieDownloadsAvailable(void);",
-    "void EeveePixieFetchLyricsMetadata(NSString *trackURI, void (^completion)(NSDictionary *_Nullable metadata));",
     "dispatch_block_t _Nullable EeveePixieReadDownloadedTrackURIs(void (^completion)(NSArray<NSString *> *_Nullable tracks));",
 )
 
 
-def library_supported(c):
+def library_supported(c, signatures=LIBRARY_API):
     header = c / "include/Tweak.h"
     provider = c / "PixieArtistDownloads.m"
     if not header.is_file() or not provider.is_file():
@@ -49,7 +48,7 @@ def library_supported(c):
 
     declarations = normalized(header.read_text())
     definitions = normalized(provider.read_text())
-    for signature in LIBRARY_API:
+    for signature in signatures:
         api = normalized(signature)
         if declarations.count(api) != 1:
             return False
@@ -66,10 +65,13 @@ def stage(root):
     bridge.mkdir()
     (c / "EAC").mkdir()
     available = library_supported(c)
-    (c / "EAC/EACCapabilities.h").write_text(f"#define EAC_LIBRARY_BRIDGE {int(available)}\n")
-    print("EAC offline library bridge enabled" if available else
+    metadata = available and library_supported(c, (LIBRARY_METADATA,))
+    (c / "EAC/EACCapabilities.h").write_text(
+        f"#define EAC_LIBRARY_BRIDGE {int(available)}\n#define EAC_LIBRARY_METADATA {int(metadata)}\n")
+    print("EAC offline library bridge enabled" if metadata else
+          "WARNING: Eevee metadata API unavailable. Matching by track ID only." if available else
           "WARNING: Eevee library API missing or changed. Only local saves enabled.", file=sys.stderr)
-    for name in ("EACLibrary.h", "EACLibrary.m", "EACOffline.h", "EACOffline.m",
+    for name in ("EACLibrary.h", "EACLibrary.m", "EACOffline.h", "EACOffline.m", "EACOfflineSystem.m",
                  "EACSync.c", "EACSync.h", "EACCatalog.h", "EACCatalog.m", "EACStorage.h", "EACStorage.m",
                  "EACDecoder.h", "EACDecoder.m", "EACNative.m", "EACQueue.h", "EACQueue.m", "EACOverlay.m",
                  "EACPlayer.h", "EACNative.h", "EACBridge.h"):

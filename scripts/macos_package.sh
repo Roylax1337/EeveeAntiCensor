@@ -33,6 +33,10 @@ xcrun --sdk macosx clang -O2 -fobjc-arc -fblocks -framework Foundation -DEAC_LIB
     -I "$project/Sources" -I "$project/tests/provider" "$project/Sources/EACLibrary.m" \
     "$project/tests/library.m" -o "$out/check-library"
 "$out/check-library"
+xcrun --sdk macosx clang -O2 -fobjc-arc -fblocks -framework Foundation -I "$project/Sources" \
+    "$project/Sources/EACStorage.m" "$project/Sources/EACQueue.m" "$project/Sources/EACCatalog.m" \
+    "$project/tests/offline.m" -o "$out/check-offline"
+"$out/check-offline"
 python3 "$project/tests/upstream.py"
 export THEOS="$out/theos" THEOS_PACKAGE_SCHEME=rootless SRC_DIR="$out/swift-protobuf"
 revision=$(python3 "$project/scripts/prepare_eevee.py" --revision)
