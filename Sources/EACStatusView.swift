@@ -119,6 +119,117 @@ private struct EACCacheMenu: View {
     }
 }
 
+private struct EACOfflineView: View {
+    @State private var status = EACOfflineStatus()
+    @State private var message = "Проверка…"
+    @State private var currentID: String?
+    @State private var size = "Подсчёт…"
+    @State private var measured: UInt32?
+    @State private var reading = false
+    @State private var measuring = false
+    @State private var confirmClear = false
+    private let updates = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    private func refresh() {
+        guard !reading else { return }
+        reading = true
+        EACReadOffline { snapshot, label, sid in
+            reading = false
+            status = snapshot
+            message = label
+            currentID = sid
+            // A whole-directory scan is unnecessary for every progress update.
+            if !snapshot.running && !measuring && measured != snapshot.revision {
+                measuring = true
+                EACReadSavedSize { bytes, tracks in
+                    let amount = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+                    size = "На устройстве · \(tracks) · \(amount)"
+                    measured = snapshot.revision
+                    measuring = false
+                }
+            }
+        }
+    }
+
+    private func perform(_ action: EACOfflineAction) {
+        EACOfflinePerform(action, currentID)
+        refresh()
+    }
+
+    private var libraryNote: String {
+        if !status.library {
+            return "Pixie недоступен. Можно сохранить текущую замену после её загрузки в плеере."
+        }
+        return "Проверяются скачанные в Spotify треки, кроме исключений. Автосохранение проверяет список при запуске и возврате в приложение. Ограничение Wi-Fi действует только на массовую загрузку."
+    }
+
+    var body: some View {
+        List {
+            Section(header: Text("На устройстве"), footer: Text(
+                "Сохранённые замены остаются после очистки кеша. Для прослушивания без интернета сам трек должен быть доступен офлайн в Spotify."
+            )) {
+                SettingsLabel(title: "Сохранённые замены", subtitle: status.running ? "Обновление…" : size,
+                              icon: "internaldrive.fill", color: .blue)
+                Button { perform(EACSaveCurrent) } label: {
+                    SettingsLabel(title: status.currentSaved ? "Текущая замена сохранена" : "Сохранить текущую замену",
+                                  subtitle: status.currentSaved ? "На устройстве" : "Из кеша плеера",
+                                  icon: status.currentSaved ? "checkmark.circle.fill" : "arrow.down.circle.fill",
+                                  color: EeveeTheme.accent)
+                }
+                .disabled(currentID == nil || status.running)
+            }
+            Section(header: Text("Загрузки Spotify"), footer: Text(libraryNote)) {
+                if status.library || status.automatic {
+                    SettingsToggle(title: "Автосохранение", icon: "arrow.triangle.2.circlepath", color: .green,
+                                   isOn: Binding(get: { status.automatic },
+                                                 set: { perform($0 ? EACAutoOn : EACAutoOff) }))
+                        .disabled(!status.automatic && (!status.enabled || !status.available))
+                    SettingsToggle(title: "Только по Wi-Fi", icon: "wifi", color: .blue,
+                                   isOn: Binding(get: { status.wifiOnly },
+                                                 set: { perform($0 ? EACWiFiOnly : EACAnyNetwork) }))
+                        .disabled(status.running)
+                }
+                if status.running {
+                    Button { perform(EACStopScan) } label: {
+                        SettingsLabel(title: "Остановить", icon: "stop.fill", color: .orange)
+                    }
+                } else if status.library {
+                    Button { perform(EACScanDownloads) } label: {
+                        SettingsLabel(title: "Скачать доступные замены", icon: "arrow.down.to.line", color: .blue)
+                    }
+                    .disabled(!status.enabled || !status.available)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(message)
+                    if status.total > 0 {
+                        if status.running {
+                            ProgressView(value: Double(status.checked), total: Double(status.total))
+                        }
+                        Text("Проверено \(status.checked) из \(status.total) · новых \(status.saved) · ошибок \(status.failed)")
+                            .font(.footnote.monospacedDigit()).foregroundColor(.secondary)
+                    }
+                }
+            }
+            Section {
+                Button { confirmClear = true } label: {
+                    SettingsLabel(title: "Удалить сохранённые замены", icon: "trash.fill", color: .red)
+                }
+                .disabled(!status.available)
+                .alert(isPresented: $confirmClear) {
+                    Alert(title: Text("Удалить сохранённые замены?"),
+                          message: Text("Автосохранение выключится. Загрузки Spotify и обычный кеш останутся."),
+                          primaryButton: .destructive(Text("Удалить")) { perform(EACClearSaved) },
+                          secondaryButton: .cancel(Text("Отмена")))
+                }
+            }
+            EACPlayerClearance()
+        }
+        .eeveeSettingsStyle()
+        .onAppear(perform: refresh)
+        .onReceive(updates) { _ in refresh() }
+    }
+}
+
 private struct EACDownloadLabel: View {
     let level: Int
     let detail: String?
@@ -271,6 +382,11 @@ struct EACStatusView: View {
                 SettingsLink(title: "Исключения", subtitle: "Треки без подмены",
                              icon: "minus.circle.fill", color: .red) {
                     EACExclusionsView()
+                }
+                .disabled(status.phase == EACConflict)
+                SettingsLink(title: "Офлайн-замены", subtitle: "Сохранение на устройстве",
+                             icon: "arrow.down.circle.fill", color: .blue) {
+                    EACOfflineView()
                 }
                 .disabled(status.phase == EACConflict)
                 EACCacheMenu()

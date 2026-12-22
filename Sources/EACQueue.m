@@ -233,3 +233,17 @@ EACQueuePlan EACPlanQueue(const EACFileState states[EACQueueDepth]) {
     }
     return plan;
 }
+
+NSArray<NSString *> *EACDownloadedIDs(NSArray *uris, NSSet *excluded) {
+    if (![uris isKindOfClass:NSArray.class]) return nil;
+    NSMutableOrderedSet *tracks = [NSMutableOrderedSet orderedSet];
+    BOOL valid = !uris.count;
+    for (id uri in uris) {
+        if (![uri isKindOfClass:NSString.class]) continue;
+        NSString *sid = EACTrackID(uri);
+        if (!sid) continue;
+        valid = YES;
+        if (![excluded containsObject:sid]) [tracks addObject:sid];
+    }
+    return valid ? tracks.array : nil;
+}

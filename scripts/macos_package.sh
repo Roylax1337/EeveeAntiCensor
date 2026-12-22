@@ -26,8 +26,16 @@ host_cc=(xcrun --sdk macosx clang -std=c11 -O2 -Wall -Wextra -Werror -I "$projec
 xcrun --sdk macosx clang -O2 -fobjc-arc -framework Foundation -I "$project/Sources" \
     "$project/Sources/EACQueue.m" "$project/Sources/EACCatalog.m" "$project/tests/queue.m" -o "$out/check-queue"
 "$out/check-queue"
+xcrun --sdk macosx clang -O2 -fobjc-arc -framework Foundation -I "$project/Sources" \
+    "$project/Sources/EACStorage.m" "$project/tests/storage.m" -o "$out/check-storage"
+"$out/check-storage"
+xcrun --sdk macosx clang -O2 -fobjc-arc -fblocks -framework Foundation -DEAC_LIBRARY_BRIDGE=1 \
+    -I "$project/Sources" -I "$project/tests/provider" "$project/Sources/EACLibrary.m" \
+    "$project/tests/library.m" -o "$out/check-library"
+"$out/check-library"
+python3 "$project/tests/upstream.py"
 export THEOS="$out/theos" THEOS_PACKAGE_SCHEME=rootless SRC_DIR="$out/swift-protobuf"
-revision=85d61ac2efffbdc5e0c5298e692fca74ef797f63
+revision=$(python3 "$project/scripts/prepare_eevee.py" --revision)
 curl -fsSL --retry 2 "https://codeload.github.com/SideloadLabs/EeveeSpotifyReincarnated/tar.gz/$revision" -o "$out/source.tar.gz"
 python3 "$project/scripts/prepare_eevee.py" "$out/source.tar.gz" --output "$out/staged"
 bash "$project/scripts/check_ios_sources.sh" "$out/staged"

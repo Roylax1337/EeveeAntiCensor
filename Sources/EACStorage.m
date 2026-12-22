@@ -157,3 +157,18 @@ NSString *EACDownloadProblem(NSURL *url, NSHTTPURLResponse *response, NSError *e
     *action = recovery;
     return problem;
 }
+
+NSURL *EACLocalAudio(NSURL *cache, NSURL *saved, NSString *key) {
+    return EACCachedAudio(saved, key) ?: EACCachedAudio(cache, key);
+}
+
+BOOL EACSaveAudio(NSURL *source, NSURL *saved, NSString *key) {
+    if (!saved.isFileURL || !source.isFileURL || !EACValidTrackKey(key)) return NO;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSDictionary *attrs = [fm attributesOfItemAtPath:source.path error:NULL];
+    if (![[attrs objectForKey:NSFileType] isEqual:NSFileTypeRegular] ||
+        ![[attrs objectForKey:NSFileSize] unsignedLongLongValue]) return NO;
+    if (EACCachedAudio(saved, key)) return YES;
+    NSURL *target = EACAudioPath(saved, key, EACIsMP4(source));
+    return [fm moveItemAtURL:source toURL:target error:NULL];
+}

@@ -1,6 +1,5 @@
 #import "EACQueue.h"
 #import "EACCatalog.h"
-#import "EACCatalog.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -11,6 +10,20 @@ static NSString *const fourth = @"4444444444444444444444";
 
 static NSString *uri(NSString *key) {
     return [@"spotify:track:" stringByAppendingString:key];
+}
+
+static void testDownloads(void) {
+    NSSet *excluded = [NSSet setWithObject:second];
+    assert(!EACDownloadedIDs(nil, excluded));
+    assert(!EACDownloadedIDs(@[NSNull.null, @"spotify:track:short", @"spotify:episode:1111111111111111111111",
+                               @"spotify:track:111111111111111111111/", @{@"uri":uri(first)}], excluded));
+    assert([EACDownloadedIDs(@[], excluded) isEqual:@[]]);
+    assert([EACDownloadedIDs(@[uri(second)], excluded) isEqual:@[]]);
+    NSArray *rows = @[uri(first), uri(first), uri(second), @42, uri(fourth), uri(third), uri(first)];
+    NSArray *expected = @[first, fourth, third];
+    assert([EACDownloadedIDs(rows, excluded) isEqual:expected]);
+    // Library size is independent of the three player prefetch slots.
+    assert(EACDownloadedIDs(rows, nil).count == 4);
 }
 
 static void testSnapshot(void) {
@@ -154,6 +167,7 @@ static void testPlans(void) {
 
 int main(void) {
     @autoreleasepool {
+        testDownloads();
         testSnapshot();
         testIncompleteQueue();
         testReservations();

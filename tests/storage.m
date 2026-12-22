@@ -70,6 +70,36 @@ static void testFormats(NSURL *folder) {
     assert(!EACMeasureCache(folder).tracks);
 }
 
+static void testOffline(NSURL *cache) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *saved = [cache URLByAppendingPathComponent:@"Offline" isDirectory:YES];
+    assert([fm createDirectoryAtURL:saved withIntermediateDirectories:YES attributes:nil error:NULL]);
+    NSData *body = [@"audio" dataUsingEncoding:NSUTF8StringEncoding];
+    NSURL *file = EACAudioPath(cache, @"42", NO);
+    assert([body writeToURL:file atomically:YES]);
+    assert(!EACSaveAudio(file, saved, @"../42"));
+    assert(!EACSaveAudio(file, nil, @"42"));
+    assert([EACLocalAudio(cache, nil, @"42") isEqual:file]);
+    assert(EACSaveAudio(file, saved, @"42"));
+    assert(!EACCachedAudio(cache, @"42"));
+    NSURL *local = EACAudioPath(saved, @"42", NO);
+    assert([EACLocalAudio(cache, saved, @"42") isEqual:local]);
+    assert([[NSData data] writeToURL:file atomically:YES]);
+    assert(!EACSaveAudio(file, saved, @"999"));
+    assert([[NSMutableData dataWithLength:100] writeToURL:file atomically:YES]);
+    assert(EACSaveAudio(file, saved, @"42"));
+    assert([EACLocalAudio(cache, saved, @"42") isEqual:local]);
+    assert(EACMakeRoom(cache, nil, 0, 0));
+    assert([[NSData dataWithContentsOfURL:local] isEqual:body]);
+    assert(EACMeasureCache(saved).tracks == 1 && EACMeasureCache(saved).bytes == body.length);
+    NSURL *index = [saved URLByAppendingPathComponent:@"catalog-v2.json"];
+    assert([body writeToURL:index atomically:YES]);
+    assert([body writeToURL:file atomically:YES]);
+    assert(EACMakeRoom(saved, nil, 0, 0));
+    assert([fm fileExistsAtPath:index.path] && [EACLocalAudio(cache, saved, @"42") isEqual:file]);
+    assert([fm removeItemAtURL:saved error:NULL] && [fm removeItemAtURL:file error:NULL]);
+}
+
 static void testLimits(void) {
     assert(EACCacheSizeMB(0) == 256 && EACCacheSizeMB(-1) == 256 && EACCacheSizeMB(8192) == 256);
     for (unsigned mb = 256; mb <= 4096; mb *= 2) assert(EACCacheSizeMB(mb) == mb);
@@ -85,6 +115,7 @@ int main(void) {
         testLimits();
         testRecovery();
         testFormats(folder);
+        testOffline(folder);
         testProgress();
         NSArray *names = @[@"1.mp3", @"2.m4a", @"600000001000021.mp3", @"4.mp3", @"catalog-v2.json", @"other.mp3"];
         unsigned time = 0;

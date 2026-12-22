@@ -4,10 +4,12 @@ import hashlib
 import re
 from pathlib import Path
 import shutil
+import sys
 import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+EEVEE_VERSION = "7.5.1"
 REV = "85d61ac2efffbdc5e0c5298e692fca74ef797f63"
 DIGEST = "73fc75e1df5cb4a039b1df1ea99bccec484bea393fd20e165c405c7bac26e40e"
 
@@ -26,17 +28,58 @@ def version():
     return value
 
 
+# Only enable the optional adapter for a known typed, implemented interface.
+# On API drift normal playback and local saves still build without Pixie.
+LIBRARY_API = (
+    "BOOL EeveePixieDownloadsAvailable(void);",
+    "void EeveePixieFetchLyricsMetadata(NSString *trackURI, void (^completion)(NSDictionary *_Nullable metadata));",
+    "dispatch_block_t _Nullable EeveePixieReadDownloadedTrackURIs(void (^completion)(NSArray<NSString *> *_Nullable tracks));",
+)
+
+
+def library_supported(c):
+    header = c / "include/Tweak.h"
+    provider = c / "PixieArtistDownloads.m"
+    if not header.is_file() or not provider.is_file():
+        return False
+
+    def normalized(text):
+        text = re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
+        return re.sub(r"\s*([^a-zA-Z0-9_\s])\s*|\s+", lambda m: m[1] or " ", text)
+
+    declarations = normalized(header.read_text())
+    definitions = normalized(provider.read_text())
+    for signature in LIBRARY_API:
+        api = normalized(signature)
+        if declarations.count(api) != 1:
+            return False
+        definition = normalized(re.sub(r"_Nullable( (metadata|tracks))?", "", signature[:-1]) + "{")
+        if definitions.count(definition) != 1:
+            return False
+    return True
+
+
 def stage(root):
     c = root / "Sources/EeveeSpotifyC"
     k = root / "Sources/EeveeSpotify/Karaoke"
     bridge = c / "EACBridge"
     bridge.mkdir()
     (c / "EAC").mkdir()
-    for name in ("EACSync.c", "EACSync.h", "EACCatalog.h", "EACCatalog.m", "EACStorage.h", "EACStorage.m", "EACDecoder.h", "EACDecoder.m", "EACNative.m", "EACQueue.h", "EACQueue.m", "EACOverlay.m", "EACPlayer.h", "EACNative.h", "EACBridge.h"):
+    available = library_supported(c)
+    (c / "EAC/EACCapabilities.h").write_text(f"#define EAC_LIBRARY_BRIDGE {int(available)}\n")
+    print("EAC offline library bridge enabled" if available else
+          "WARNING: Eevee library API missing or changed. Only local saves enabled.", file=sys.stderr)
+    for name in ("EACLibrary.h", "EACLibrary.m", "EACOffline.h", "EACOffline.m",
+                 "EACSync.c", "EACSync.h", "EACCatalog.h", "EACCatalog.m", "EACStorage.h", "EACStorage.m",
+                 "EACDecoder.h", "EACDecoder.m", "EACNative.m", "EACQueue.h", "EACQueue.m", "EACOverlay.m",
+                 "EACPlayer.h", "EACNative.h", "EACBridge.h"):
         destination = bridge if name == "EACBridge.h" else c / "EAC"
         shutil.copyfile(ROOT / "Sources" / name, destination / name)
     (bridge / "module.modulemap").write_text('module EACBridge { header "EACBridge.h" export * }\n')
     mk = root / "Makefile"
+    for pattern in ("find Sources/EeveeSpotifyC -name '*.m'", "find Sources/EeveeSpotify -name '*.swift'"):
+        if pattern not in mk.read_text():
+            raise ValueError(f"Check source discovery in Makefile: {pattern}")
     replace(mk, "REPO_SLUG ?=", "REPO_SLUG := SideloadLabs/EeveeSpotifyReincarnated\nREPO_SLUG ?=")
     replace(mk, "BRANCH_NAME ?=", f"BRANCH_NAME := {REV}\nBRANCH_NAME ?=")
     for flags in ("SWIFTFLAGS", "CFLAGS"):
@@ -45,7 +88,7 @@ def stage(root):
     # Feather installs the dependencies inside the app. Theos rootless
     # otherwise emits only jailbreak locations in the tweak's LC_RPATH.
     replace(mk, "EeveeSpotify_FRAMEWORKS = AudioToolbox",
-            "EeveeSpotify_FRAMEWORKS = AudioToolbox AVFoundation MediaPlayer CoreMedia\n"
+            "EeveeSpotify_FRAMEWORKS = AudioToolbox AVFoundation MediaPlayer CoreMedia Network\n"
             "EeveeSpotify_LDFLAGS += -Xlinker -rpath -Xlinker @executable_path/Frameworks")
     # A standalone metallib next to a dylib is ignored by Feather.
     replace(k / "KaraokeMetalBackgroundView.swift",
@@ -95,11 +138,34 @@ def stage(root):
             "if ((!replaced && !shifted && !equalized) || direct)")
 
 
+def check_source(path):
+    # Dry-run the real insertion points in a disposable copy. This command
+    # never runs the candidate's scripts or produces an unverified build tree.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        shutil.copyfile(path / "Makefile", root / "Makefile")
+        shutil.copytree(path / "Sources", root / "Sources")
+        stage(root)
+        print("Required Eevee integration points passed")
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("archive", type=Path)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--revision", action="version", version=REV)
+    parser.add_argument("--check-source", type=Path, help="Dry-run integration on an unpacked Eevee checkout")
+    parser.add_argument("archive", nargs="?", type=Path)
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.check_source:
+        if args.archive or args.output:
+            parser.error("--check-source cannot be combined with a build")
+        try:
+            check_source(args.check_source)
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
+        return
+    if not args.archive or not args.output:
+        parser.error("Provide an archive and --output for a pinned build")
     if args.output.exists() or args.output.is_symlink():
         parser.error("Choose a new output directory")
     if hashlib.sha256(args.archive.read_bytes()).hexdigest() != DIGEST:

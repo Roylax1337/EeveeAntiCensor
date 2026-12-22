@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 from verify_package import require
-from prepare_eevee import version
+from prepare_eevee import EEVEE_VERSION, version
 
 # These are the arm64 Orion 1.0.2 files used by Cyan in upstream IPA builds.
 ORION = ("https://raw.githubusercontent.com/asdfzxcvbn/pyzule-rw/"
@@ -69,7 +69,7 @@ def stage(build, tree):
     source = "https://github.com/Roylax1337/EeveeAntiCensor/tree/" + revision
     (notices / "Sources.txt").write_text(
         f"EeveeAntiCensor {version()}, built {datetime.now(timezone.utc).date()} UTC\n"
-        "Modified EeveeSpotify 7.5.1 (GNU GPL v3, see Eevee.txt): "
+        f"Modified EeveeSpotify {EEVEE_VERSION} (GNU GPL v3, see Eevee.txt): "
         "AntiCensor audio processing, queue observer, player UI and settings.\n"
         f"Changes and build scripts: {source}\n"
         f"Upstream sources and build instructions: {source}/docs/BUILD.md\n"
@@ -81,7 +81,7 @@ Name: EeveeAntiCensor
 Version: {version().replace("-", "~")}
 Architecture: iphoneos-arm64
 Maintainer: Roylax1337
-Description: Eevee 7.5.1 with AntiCensor and sideload dependencies
+Description: Eevee {EEVEE_VERSION} with AntiCensor and sideload dependencies
 Homepage: https://github.com/Roylax1337/EeveeAntiCensor
 """)
     # Do not let a restrictive build-host umask make the deb unreadable.

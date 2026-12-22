@@ -31,3 +31,8 @@ NSString *EACProgressText(int64_t received, int64_t expected, double speed);
 typedef NS_ENUM(unsigned, EACRecovery) { EACNoRetry, EACManualRetry, EACAutoRetry };
 NSString *EACDownloadProblem(NSURL *url, NSHTTPURLResponse *response, NSError *error,
                              uint64_t bytes, NSUInteger limit, EACRecovery *action);
+
+// Saved audio lives outside the evictable cache. Only promote regular files
+// from the EAC cache or a completed EAC transfer, never from Spotify storage.
+NSURL *EACLocalAudio(NSURL *cache, NSURL *saved, NSString *key);
+BOOL EACSaveAudio(NSURL *source, NSURL *saved, NSString *key);

@@ -31,3 +31,16 @@ void EACRowLayout(id _Nonnull row);
 void EACRowWillReuse(id _Nonnull row);
 _Bool EACReplacementEnabled(void);
 void EACSetReplacementEnabled(_Bool enabled);
+
+typedef struct {
+    _Bool available, library, enabled, automatic, wifiOnly, running, currentSaved;
+    unsigned checked, total, saved, failed, revision;
+} EACOfflineStatus;
+typedef enum {
+    EACScanDownloads, EACStopScan, EACSaveCurrent, EACClearSaved,
+    EACAutoOn, EACAutoOff, EACWiFiOnly, EACAnyNetwork
+} EACOfflineAction;
+void EACReadOffline(void (^ _Nonnull completion)(EACOfflineStatus status, NSString * _Nonnull message,
+                                                NSString * _Nullable currentID));
+void EACReadSavedSize(void (^ _Nonnull completion)(uint64_t bytes, unsigned tracks));
+void EACOfflinePerform(EACOfflineAction action, NSString * _Nullable currentID);

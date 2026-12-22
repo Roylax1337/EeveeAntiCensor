@@ -8,6 +8,8 @@ sdk=${IOS_SDK:-$(xcrun --sdk iphoneos --show-sdk-path)}
 target=arm64-apple-ios14.0
 objc=(-target "$target" -isysroot "$sdk" -I"$c/include" -I"$c/EACBridge" -fobjc-arc -fblocks -Wall -fsyntax-only)
 clang "${objc[@]}" -Wextra -Werror -Wno-unused-parameter "$c"/EAC/*.m "$c"/EAC/*.c
+# Also exercise a future Eevee checkout without the optional library interface.
+clang "${objc[@]}" -Wextra -Werror -Wno-unused-parameter -DEAC_LIBRARY_BRIDGE=0 "$c/EAC/EACLibrary.m"
 clang "${objc[@]}" "$c/SpeedPitch/SpeedPitchEngine.m"
 swift=(-target "$target" -sdk "$sdk" -module-cache-path "$root/.eac-cache")
 swiftc -frontend -parse "${swift[@]}" "$k/KaraokeHooks.x.swift" "$k/KaraokePlaybackTracker.swift" \

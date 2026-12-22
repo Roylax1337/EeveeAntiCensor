@@ -3,6 +3,7 @@
 #import "EACSync.h"
 #import "EACCatalog.h"
 #import "EACStorage.h"
+#import "EACOffline.h"
 #import "EACDecoder.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
@@ -207,6 +208,7 @@ static void updateLinks(BOOL queueChanged) {
     if (current && [excludedIDs containsObject:current]) now = nil;
     if (currentLink && ![currentLink isEqual:now]) install(nil, 0, 0, activeTag, false, false);
     currentLink = now;
+    EACOfflineTrack(current, now);
     rememberExcluded(current, currentInfo);
 
     NSURL *oldNext = queuedLinks[0];
@@ -307,10 +309,14 @@ void EACVisibleQueue(EACCatalog *index, NSString *ownerID, NSArray<NSDictionary 
     });
 }
 
-static NSURLSessionDownloadTask *request(NSURL *url, NSUInteger limit, float priority, dispatch_queue_t queue,
+static NSURLSessionDownloadTask *request(NSURL *url, NSUInteger limit, float priority, dispatch_queue_t queue, BOOL wifiOnly,
                                          void (^done)(NSURL *, NSString *, EACRecovery)) {
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
     request.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    if (wifiOnly) {
+        request.allowsCellularAccess = NO;
+        request.allowsExpensiveNetworkAccess = NO;
+    }
     NSURLSessionDownloadTask *task = [session downloadTaskWithRequest:request completionHandler:
         ^(NSURL *tmp, NSURLResponse *response, NSError *error) {
         NSNumber *size = nil;
@@ -325,6 +331,17 @@ static NSURLSessionDownloadTask *request(NSURL *url, NSUInteger limit, float pri
     task.priority = priority;
     [task resume];
     return task;
+}
+
+BOOL EACPlayerDownloading(void) {
+    for (EACTransfer *transfer in transfers.allValues)
+        if (transfer.task) return YES;
+    return NO;
+}
+
+NSURLSessionDownloadTask *EACOfflineFetch(NSURL *url, BOOL wifiOnly,
+                                         void (^done)(NSURL *, NSString *, EACRecovery)) {
+    return request(url, 20 * megabyte, NSURLSessionTaskPriorityLow, work, wifiOnly, done);
 }
 
 static void prepareSelected(NSURL *url) {
@@ -378,11 +395,14 @@ static void failed(NSURL *url, EACTransfer *transfer, NSString *reason, EACRecov
 static BOOL discardAudio(NSURL *url, EACTransfer *transfer) {
     [decoded removeObjectForKey:[url.lastPathComponent stringByAppendingString:@"-44100"]];
     [decoded removeObjectForKey:[url.lastPathComponent stringByAppendingString:@"-48000"]];
-    NSURL *file = EACCachedAudio(folder, url.lastPathComponent);
+    NSURL *file = EACLocalAudio(folder, EACSavedDirectory(), url.lastPathComponent);
     if (!file) return YES;
     NSFileManager *fm = NSFileManager.defaultManager;
     NSDictionary *attrs = [fm attributesOfItemAtPath:file.path error:nil];
-    if ([attrs[NSFileType] isEqual:NSFileTypeRegular] && [fm removeItemAtURL:file error:nil]) return YES;
+    if ([attrs[NSFileType] isEqual:NSFileTypeRegular] && [fm removeItemAtURL:file error:nil]) {
+        EACOfflineInvalidated();
+        return YES;
+    }
     failed(url, transfer, @"Не удалось удалить повреждённый файл", EACManualRetry);
     return NO;
 }
@@ -398,12 +418,13 @@ static void prepare(NSURL *url) {
     }
     if (transfer.problem) return;
     if (!transfer) transfers[url] = transfer = [EACTransfer new];
-    NSURL *local = EACCachedAudio(folder, url.lastPathComponent);
+    NSURL *local = EACLocalAudio(folder, EACSavedDirectory(), url.lastPathComponent);
     if (!local) {
         transfer->meter = (EACMeter){.stamp = NSProcessInfo.processInfo.systemUptime, .speed = -1};
         transfer.audio = NO;
         float priority = isCurrent ? NSURLSessionTaskPriorityHigh : NSURLSessionTaskPriorityLow;
-        transfer.task = request(url, 20 * megabyte, priority, work, ^(NSURL *tmp, NSString *problem, EACRecovery recovery) {
+        EACOfflineYield();
+        transfer.task = request(url, 20 * megabyte, priority, work, NO, ^(NSURL *tmp, NSString *problem, EACRecovery recovery) {
             transfer.task = nil;
             if (transfers[url] != transfer || atomic_load(&spotifyOnly)) return;
             if (problem) {
@@ -476,7 +497,7 @@ static void prefetch(void) {
         EACTransfer *transfer = transfers[url];
         if (transfer.problem) continue;
         states[i] = transfer.task ? EACFetching :
-                    EACCachedAudio(folder, url.lastPathComponent) ? EACOnDisk : EACNeedsFile;
+                    EACLocalAudio(folder, EACSavedDirectory(), url.lastPathComponent) ? EACOnDisk : EACNeedsFile;
     }
     EACQueuePlan plan = EACPlanQueue(states);
     if (plan.preview && !cacheOnlyNext && (!preview || previewRevision != upcomingRevision)) prepare(queuedLinks[0]);
@@ -506,7 +527,7 @@ static void fetchDocuments(NSDictionary<NSString *, NSString *> *paths,
         NSURL *url = [NSURL URLWithString:[@"https://raw.githubusercontent.com/"
                                            stringByAppendingString:paths[name]]];
         dispatch_group_enter(group);
-        request(url, 4000000, NSURLSessionTaskPriorityDefault, indexing, ^(NSURL *tmp, NSString *problem, EACRecovery recovery) {
+        request(url, 4000000, NSURLSessionTaskPriorityDefault, indexing, NO, ^(NSURL *tmp, NSString *problem, EACRecovery recovery) {
             NSData *data = tmp ? [NSData dataWithContentsOfURL:tmp] : nil;
             if (data) files[name] = data;
             dispatch_group_leave(group);
@@ -530,6 +551,7 @@ static void publish(EACCatalog *index) {
     [index restoreRowNames:parseJSON([NSData dataWithContentsOfURL:rowNamesFile()])];
     dispatch_async(work, ^{
         catalog = index;
+        EACOfflineCatalog(index);
         visibleQueue = nil;
         rowSources = [NSCache new];
         rowSources.countLimit = 1024;
@@ -624,7 +646,12 @@ static void loadCatalog(EACCatalogCompletion manual) {
         if (manual) [catalogWaiters addObject:[manual copy]];
         return;
     }
-    NSURL *file = [folder URLByAppendingPathComponent:@"catalog-v2.json"];
+    // Keep the index usable after iOS purges Caches. Migrate once on upgrade.
+    NSURL *old = [folder URLByAppendingPathComponent:@"catalog-v2.json"];
+    NSURL *file = EACSavedIndex() ?: old;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    if (![file isEqual:old] && ![fm fileExistsAtPath:file.path] && [fm fileExistsAtPath:old.path] &&
+        ![fm moveItemAtURL:old toURL:file error:nil]) file = old;
     id cache = parseJSON([NSData dataWithContentsOfURL:file]);
     if (![cache isKindOfClass:NSDictionary.class]) cache = @{};
     NSArray *rows = asList(cache[@"rows"]), *matches = asList(cache[@"matches"]);
@@ -752,6 +779,7 @@ static void initialize(void) {
             cfg.timeoutIntervalForResource = 35;
             cfg.HTTPMaximumConnectionsPerHost = 2;
             session = [NSURLSession sessionWithConfiguration:cfg];
+            EACOfflineInit(work, folder, excludedIDs);
             updateRate();
             dispatch_async(indexing, ^{ loadCatalog(nil); });
             NSNotificationCenter *events = NSNotificationCenter.defaultCenter;
@@ -771,6 +799,11 @@ static void initialize(void) {
     });
 }
 
+dispatch_queue_t EACOfflineWorker(void) {
+    initialize();
+    return work;
+}
+
 bool EACReplacementEnabled(void) {
     initialize();
     return !atomic_load(&spotifyOnly);
@@ -786,6 +819,7 @@ void EACSetReplacementEnabled(bool enabled) {
     [NSUserDefaults.standardUserDefaults setBool:!enabled forKey:modeKey];
     dispatch_async(work, ^{
         install(nil, 0, 0, activeTag, false, false);
+        EACOfflineMode(enabled && !atomic_load(&spotifyOnly));
         if (!enabled || atomic_load(&spotifyOnly)) {
             for (EACTransfer *transfer in transfers.allValues) [transfer.task cancel];
             [transfers removeAllObjects];
@@ -840,6 +874,7 @@ void EACSetTrackExcluded(NSString *key, bool excluded) {
             [excludedIDs containsObject:key] == excluded) return;
         if (!excluded) { removeExclusions(@[key]); return; }
         [excludedIDs addObject:key];
+        EACOfflineExcluded(key);
         updateLinks(NO); // Also drops installed PCM and any queued preview for this ID.
         [NSUserDefaults.standardUserDefaults setObject:excludedIDs.allObjects forKey:exclusionsKey];
         prefetch();
@@ -966,7 +1001,7 @@ void EACReadPrefetch(void (^completion)(NSString *)) {
             EACTransfer *transfer = transfers[url];
             if (transfer.task) downloading = YES;
             else if (transfer.problem) problem = YES;
-            else if (EACCachedAudio(folder, url.lastPathComponent)) ++cached;
+            else if (EACLocalAudio(folder, EACSavedDirectory(), url.lastPathComponent)) ++cached;
         }
         NSString *summary;
         if (atomic_load(&spotifyOnly)) summary = @"Автоподмена выключена";

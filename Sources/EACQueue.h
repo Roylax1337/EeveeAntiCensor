@@ -25,3 +25,7 @@ BOOL EACReserveQueuedFile(NSString *key, NSURL *url, NSSet *excluded, NSMutableS
 typedef enum { EACSkip, EACOnDisk, EACFetching, EACNeedsFile } EACFileState;
 typedef struct { BOOL preview; int download; } EACQueuePlan;
 EACQueuePlan EACPlanQueue(const EACFileState states[EACQueueDepth]);
+
+// A downloaded library contains only canonical music URIs. nil means a bad
+// response, distinct from an empty collection or an all-excluded collection.
+NSArray<NSString *> *EACDownloadedIDs(NSArray *uris, NSSet *excluded);

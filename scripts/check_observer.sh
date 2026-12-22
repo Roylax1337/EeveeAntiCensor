@@ -46,6 +46,16 @@ func checkObserver(_ state: AnyObject, _ queue: AnyObject) {
     EACObserveState(state)
     EACQueueChanged(queue)
     EACReadPrefetch { (summary: String) in _ = summary }
+    EACReadOffline { (snapshot: EACOfflineStatus, message: String, sid: String?) in
+        let _: Bool = snapshot.available && snapshot.enabled && snapshot.library && !snapshot.running
+        let _: UInt32 = snapshot.revision
+        EACOfflinePerform(snapshot.wifiOnly ? EACWiFiOnly : EACAnyNetwork, sid)
+        EACOfflinePerform(snapshot.automatic ? EACAutoOn : EACAutoOff, nil)
+        for action in [EACScanDownloads, EACSaveCurrent, EACClearSaved, EACStopScan] {
+            EACOfflinePerform(action, sid)
+        }
+    }
+    EACReadSavedSize { (bytes: UInt64, tracks: UInt32) in _ = (bytes, tracks) }
 }
 func publishSavedLyrics(trackId: String) {}
 func writeDebugLog(_ message: String) {}
