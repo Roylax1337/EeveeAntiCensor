@@ -21,6 +21,8 @@
 - (NSDictionary *)displayNameForID:(NSString *)spotifyID;
 - (NSURL *)lookup:(NSString *)spotifyID title:(NSString *)title artists:(NSArray *)artists;
 - (NSURL *)lookup:(NSString *)spotifyID title:(NSString *)title artists:(NSArray *)artists durationMS:(double)duration;
+// Read-only audio cache hint. A title alone never authorizes playback.
+- (NSURL *)prefetchForInfo:(NSDictionary *)info;
 // List cells often expose only a title and subtitle. Playback still requires an ID.
 - (BOOL)rememberRow:(NSString *)spotifyID title:(NSString *)title artists:(NSArray *)artists;
 // Session-only, revalidated playback evidence for compact rows with no artist.

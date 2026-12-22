@@ -50,11 +50,12 @@ NSDictionary *EACMetadata(id track, NSNumber *duration) {
     if ([track isKindOfClass:NSString.class] || [track isKindOfClass:NSURL.class]) return nil;
     id raw = EACField(track, @"metadata");
     NSDictionary *meta = [raw isKindOfClass:NSDictionary.class] ? raw : nil;
-    NSString *title = nameValue(EACField(track, @"trackTitle")) ?: nameValue(EACField(track, @"name")) ?:
+    NSString *title = nameValue(EACField(track, @"trackTitle")) ?: nameValue(EACField(track, @"trackName")) ?:
+                      nameValue(EACField(track, @"name")) ?:
                       nameValue(EACField(track, @"title")) ?: nameValue([meta objectForKey:@"name"]) ?: nameValue([meta objectForKey:@"title"]);
     if (!title) return nil;
     NSMutableOrderedSet *artists = [NSMutableOrderedSet orderedSet];
-    id list = EACField(track, @"artists");
+    id list = EACField(track, @"artists") ?: EACField(track, @"artistNames");
     if (![list isKindOfClass:NSArray.class] || ![list count]) list = [meta objectForKey:@"artists"];
     if ([list isKindOfClass:NSArray.class]) {
         for (id artist in list) {
@@ -93,32 +94,76 @@ NSDictionary *EACMetadata(id track, NSNumber *duration) {
              @"albumArtist":nameValue([meta objectForKey:@"album_artist_name"]) ?: primary ?: artists.firstObject};
 }
 
+// A queue wrapper can hold the URI while the nested track holds the title,
+// or the other way round. Use only track-specific keys for bare IDs.
+static NSString *queuedID(id item) {
+    NSString *key = EACTrackID(item);
+    if (key || !item || [item isKindOfClass:NSString.class] || [item isKindOfClass:NSURL.class]) return key;
+    id uri = EACField(item, @"trackURI") ?: EACField(item, @"trackUri");
+    if (uri) return EACTrackID(uri);
+    id meta = EACField(item, @"metadata");
+    if ([meta isKindOfClass:NSDictionary.class]) {
+        NSString *nested = EACTrackID([meta objectForKey:@"uri"] ?: [meta objectForKey:@"track_uri"]);
+        if (nested) return nested;
+    }
+    id raw = EACField(item, @"trackIdentifier") ?: EACField(item, @"trackID") ?: EACField(item, @"trackId");
+    if ([raw isKindOfClass:NSString.class] && [raw length] == 22)
+        return EACTrackID([@"spotify:track:" stringByAppendingString:raw]);
+    return nil;
+}
+
 static NSArray *nextItems(id queue) {
     if (!queue) return nil;
     if ([queue isKindOfClass:NSArray.class]) return queue;
-    for (NSString *name in @[@"nextTracks", @"nextItems", @"upcomingTracks"]) {
+    NSArray *empty = nil;
+    for (NSString *name in @[@"nextTracks", @"nextItems", @"upcomingTracks", @"upcomingItems", @"queuedTracks"]) {
         id list = EACField(queue, name);
-        if ([list isKindOfClass:NSArray.class]) return list;
+        id items = [list isKindOfClass:NSArray.class] ? list :
+                   (EACField(list, @"items") ?: EACField(list, @"tracks"));
+        if (![items isKindOfClass:NSArray.class]) continue;
+        if ([items count]) return items;
+        empty = items;
     }
-    return nil;
+    return empty;
+}
+
+static NSDictionary *snapshotEntry(id item) {
+    id track = EACField(item, @"track") ?: EACField(item, @"playable") ?: item;
+    if (unsupported(item) || (track != item && unsupported(track))) return @{};
+    NSString *inner = queuedID(track);
+    NSString *outer = item != track ? queuedID(item) : nil;
+    if (inner && outer && ![inner isEqual:outer]) return @{};
+    NSString *key = inner ?: outer;
+    NSDictionary *info = EACMetadata(track, nil);
+    if (item != track) {
+        NSDictionary *wrapper = EACMetadata(item, nil);
+        info = key ? EACTrackInfo(key, info, key, wrapper) : (info ?: wrapper);
+    }
+    if (!key) {
+        if (!info || [track isKindOfClass:NSString.class] || [track isKindOfClass:NSURL.class]) return @{};
+        for (id part in @[track, item]) {
+            if (EACField(part, @"URI") || EACField(part, @"uri") || EACField(part, @"trackURI") ||
+                EACField(part, @"trackUri") || EACField(part, @"episode")) return @{};
+        }
+        return @{@"info":info};
+    }
+    return info ? @{@"id":key, @"info":info} : @{@"id":key};
 }
 
 NSArray<NSDictionary *> *EACQueueSnapshot(id queue) {
     NSArray *list = nextItems(queue);
+    if (!list.count && ![queue isKindOfClass:NSArray.class]) {
+        id child = EACField(queue, @"queue") ?: EACField(queue, @"playerQueue");
+        list = nextItems(child) ?: list;
+    }
     if (!list) return nil;
     NSMutableArray *entries = [NSMutableArray arrayWithCapacity:EACQueueDepth];
     @try {
         NSUInteger count = MIN(list.count, (NSUInteger)EACQueueDepth);
-        for (NSUInteger i = 0; i < count; ++i) {
-            id item = [list objectAtIndex:i];
-            id track = EACField(item, @"track") ?: item;
-            NSString *key = item != track && unsupported(item) ? nil : EACTrackID(track);
-            NSDictionary *info = key ? EACMetadata(track, nil) : nil;
-            [entries addObject:info ? @{@"id":key, @"info":info} : key ? @{@"id":key} : @{}];
-        }
+        for (NSUInteger i = 0; i < count; ++i)
+            [entries addObject:snapshotEntry([list objectAtIndex:i])];
     } @catch (NSException *exception) {
-        // A mutable player queue changed during observation. Never use a partial snapshot.
-        return @[];
+        return nil; // Do not clear the last valid queue on a transient read failure.
     }
     return entries;
 }
@@ -142,9 +187,36 @@ NSArray<NSDictionary *> *EACMergeQueue(NSArray<NSDictionary *> *fresh, NSArray<N
     return merged;
 }
 
+// Some queue sheets put the playing row in the same list, others put it in
+// a separate header. Never filter out unmatched rows and shift later entries.
+NSArray *EACNextVisibleRows(NSArray *rows, NSString *current, NSString *title) {
+    NSDictionary *first = rows.firstObject;
+    if (!first || !current) return @[];
+    NSString *sid = [first objectForKey:@"id"];
+    NSString *label = [first objectForKey:@"title"];
+    BOOL includesCurrent = sid ? [sid isEqual:current] :
+        (label.length && title.length && [label caseInsensitiveCompare:title] == NSOrderedSame);
+    NSUInteger start = includesCurrent ? 1 : 0;
+    return [rows subarrayWithRange:NSMakeRange(start, MIN((NSUInteger)EACQueueDepth, rows.count - start))];
+}
+
+// UI evidence is only a request to cache bytes. Never turn a list match into
+// a verified ID, a playback decision, or the next-track PCM preview.
+NSURL *EACQueueHint(NSDictionary *entry, NSDictionary *row, NSCache *byID, NSSet *excluded) {
+    NSString *key = [entry objectForKey:@"id"];
+    NSString *rowKey = [row objectForKey:@"id"];
+    if (key && [excluded containsObject:key]) return nil;
+    NSURL *known = key ? [byID objectForKey:key] : nil;
+    if (known) return known;
+    if (key && rowKey && ![key isEqual:rowKey]) return nil;
+    if (rowKey && [excluded containsObject:rowKey]) return nil;
+    if (!key && !rowKey && excluded.count) return nil;
+    return [row objectForKey:@"source"];
+}
+
 BOOL EACReserveQueuedFile(NSString *key, NSURL *url, NSSet *excluded, NSMutableSet *reserved) {
     NSString *name = url.lastPathComponent;
-    if (!key || [excluded containsObject:key] || !EACValidTrackKey(name) || [reserved containsObject:name])
+    if ((key ? [excluded containsObject:key] : excluded.count > 0) || !EACValidTrackKey(name) || [reserved containsObject:name])
         return NO;
     [reserved addObject:name];
     return YES;

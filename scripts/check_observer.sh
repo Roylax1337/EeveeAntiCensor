@@ -45,6 +45,7 @@ func checkObserver(_ state: AnyObject, _ queue: AnyObject) {
     EACSetReplacementEnabled(EACReplacementEnabled())
     EACObserveState(state)
     EACQueueChanged(queue)
+    EACReadPrefetch { (summary: String) in _ = summary }
 }
 func publishSavedLyrics(trackId: String) {}
 func writeDebugLog(_ message: String) {}

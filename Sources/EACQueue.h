@@ -14,6 +14,9 @@ NSArray<NSDictionary *> *EACQueueSnapshot(id queue);
 NSDictionary *EACQueuedInfo(NSArray<NSDictionary *> *entries, NSString *key);
 NSArray<NSDictionary *> *EACMergeQueue(NSArray<NSDictionary *> *fresh, NSArray<NSDictionary *> *previous);
 
+NSArray *EACNextVisibleRows(NSArray *rows, NSString *current, NSString *title);
+NSURL *EACQueueHint(NSDictionary *entry, NSDictionary *row, NSCache *byID, NSSet *excluded);
+
 // Aliases and mirrored URLs can share a single cache filename.
 BOOL EACReserveQueuedFile(NSString *key, NSURL *url, NSSet *excluded, NSMutableSet *reserved);
 

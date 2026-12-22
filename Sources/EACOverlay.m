@@ -4,11 +4,12 @@
 #import "EACNative.h"
 #import "EACCatalog.h"
 #import "EACPlayer.h"
+#import "EACQueue.h"
 
 // No window, new gesture recognizers or interception of Spotify taps.
 // All view access stays on main. The audio thread only publishes renderStamp.
 static EACCatalog *indexForUI;
-static NSCache<NSArray *, NSNumber *> *rowMatches;
+static NSCache<NSArray *, id> *rowMatches; // catalog URL for a hit, NSNumber for a miss or album
 static NSHashTable<UIView *> *visibleRows;
 static NSCache<NSString *, NSNumber *> *compactIDs;
 
@@ -441,6 +442,7 @@ static BOOL skipRow(UIView *view) {
 @interface EACRowState : EACGlyphStyle
 @property(nonatomic, weak) NSCache *cache;
 @property(nonatomic, copy) NSArray *signature;
+@property(nonatomic, strong) NSURL *source;
 @property(nonatomic, strong) EACBadge *marker;
 @property(nonatomic) BOOL matched;
 @property(nonatomic) BOOL pending;
@@ -687,19 +689,22 @@ static void decorate(UIView *cell) {
     if (state.cache != rowMatches || ![state.signature isEqual:signature]) {
         state.signature = signature;
         state.cache = rowMatches;
-        NSNumber *known = [rowMatches objectForKey:signature];
+        id known = [rowMatches objectForKey:signature];
         if (!known) {
-            BOOL matched = release ? [indexForUI hasAlbum:albumID title:releaseTitle artist:albumArtist] :
-                                     [indexForUI matchRow:sid lines:lines] != nil;
-            if (!release && !matched && spoken && ![lines containsObject:spoken] &&
+            NSURL *source = release ? nil : [indexForUI matchRow:sid lines:lines];
+            if (!release && !source && spoken && ![lines containsObject:spoken] &&
                 (!lines.count || [spoken localizedCaseInsensitiveContainsString:lines.firstObject])) {
-                matched = [indexForUI matchRow:sid lines:@[spoken]] != nil;
+                source = [indexForUI matchRow:sid lines:@[spoken]];
             }
-            known = @(matched);
+            known = (id)source ?: @(release && [indexForUI hasAlbum:albumID title:releaseTitle artist:albumArtist]);
             [rowMatches setObject:known forKey:signature];
-            if (!release && sid && matched) [compactIDs setObject:known forKey:sid];
+            if (source && sid) {
+                [compactIDs setObject:@YES forKey:sid];
+                EACRememberSource(indexForUI, sid, source);
+            }
         }
-        state.matched = known.boolValue;
+        state.source = [known isKindOfClass:NSURL.class] ? known : nil;
+        state.matched = state.source != nil || [known boolValue];
         if (release && !state.matched && albumContainsMatch(tracks, albumArtist)) {
             state.matched = YES;
             if ([indexForUI rememberAlbum:albumID title:releaseTitle artist:albumArtist]) refreshRows();
@@ -807,6 +812,67 @@ static void styleList(UIScrollView *list) {
     NSArray *cells = [list isKindOfClass:UITableView.class] ?
         (NSArray *)((UITableView *)list).visibleCells : (NSArray *)((UICollectionView *)list).visibleCells;
     for (UIView *cell in cells) decorate(cell);
+}
+
+// A badge can resolve a recording even when the player only sent a URI.
+// Restrict positional hints to the open queue at its top. A playlist, search
+// result or scrolled queue must never be treated as the next three songs.
+static BOOL queueTitle(UIView *view) {
+    if (view.bounds.size.height < 18 || view.bounds.size.height > 64) return NO;
+    BOOL native = [view isKindOfClass:UILabel.class];
+    if (!native && !named(view, "Label")) return NO;
+    NSString *title = native ? ((UILabel *)view).text : labelText(view);
+    return [title isEqual:@"Queue"] || [title isEqual:@"Очередь"] ||
+           [title isEqual:@"Очередь воспроизведения"] || [title isEqual:@"Очередь треков"];
+}
+
+static void warmQueue(UIWindow *window, NSString *key, UIView *heading, NSArray<UIView *> *extra) {
+    if (!heading || !key || !indexForUI) return;
+    CGRect header = [heading convertRect:heading.bounds toView:window];
+    if (!CGRectIntersectsRect(header, window.bounds)) return;
+    UIView *sheet = heading.superview;
+    while (sheet && (sheet.bounds.size.height < 180 || sheet.bounds.size.width < window.bounds.size.width * .65))
+        sheet = sheet.superview;
+    if (!sheet) return;
+    // Reject a similarly titled song, playlist or search result.
+    for (UIView *v = heading; v && v != sheet; v = v.superview)
+        if ([v isKindOfClass:UITableViewCell.class] || [v isKindOfClass:UICollectionViewCell.class]) return;
+    NSMutableArray *candidates = [NSMutableArray array];
+    NSArray *all = [visibleRows.allObjects ?: @[] arrayByAddingObjectsFromArray:extra];
+    for (UIView *cell in all) {
+        if (cell.window != window || !shown(cell) || ![cell isDescendantOfView:sheet] ||
+            cell.bounds.size.width < window.bounds.size.width * .6 || cell.bounds.size.height > 138) continue;
+        EACRowState *state = objc_getAssociatedObject(cell, &rowKey);
+        NSArray *signature = state.signature;
+        if (state.cache != rowMatches || signature.count != 4 || ![signature.firstObject isEqual:@"track"]) continue;
+        CGRect rect = [cell convertRect:cell.bounds toView:window];
+        if (CGRectGetMidY(rect) <= CGRectGetMaxY(header) || !CGRectIntersectsRect(window.bounds, rect)) continue;
+        UIView *hit = [window hitTest:CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect)) withEvent:nil];
+        if (![hit isDescendantOfView:cell]) continue;
+        for (UIView *v = cell.superview; v && v != sheet.superview; v = v.superview) {
+            if (![v isKindOfClass:UIScrollView.class]) continue;
+            UIScrollView *scroll = (UIScrollView *)v;
+            if (scroll.dragging || scroll.decelerating || scroll.contentOffset.y + scroll.adjustedContentInset.top > 6)
+                return;
+        }
+        NSMutableDictionary *row = [NSMutableDictionary dictionary];
+        if ([signature[1] length]) row[@"id"] = signature[1];
+        NSString *title = [signature[2] firstObject];
+        if (title) row[@"title"] = title;
+        if (state.source) row[@"source"] = state.source;
+        [candidates addObject:@{@"y":@(CGRectGetMidY(rect)), @"row":row}];
+    }
+    [candidates sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"y" ascending:YES]]];
+    NSMutableArray *rows = [NSMutableArray array];
+    CGFloat last = -100;
+    for (NSDictionary *candidate in candidates) {
+        CGFloat y = [candidate[@"y"] doubleValue];
+        if (y - last < 12) continue;
+        last = y;
+        [rows addObject:candidate[@"row"]];
+        if (rows.count >= EACQueueDepth + 1) break;
+    }
+    if (rows.count) EACVisibleQueue(indexForUI, key, [rows copy]);
 }
 
 // Render each level once on main. Keep all four bars visible while measuring.
@@ -1150,6 +1216,8 @@ static CGFloat distanceToCenter(UIView *art, UIWindow *window) {
     CGFloat distance = distanceToCenter(current, window);
     UIView *art = isfinite(distance) ? current : nil;
     NSMutableArray<UIScrollView *> *lists = [NSMutableArray array];
+    NSMutableArray<UIView *> *standalone = [NSMutableArray array];
+    UIView *queueHeading = nil;
     NSMutableArray<UIView *> *nodes = [NSMutableArray arrayWithObject:window];
     // Spotify reuses UIKit views for multiple pages. Only consider visible
     // views in the foreground window, without forcing any controller to load.
@@ -1157,6 +1225,7 @@ static CGFloat distanceToCenter(UIView *art, UIWindow *window) {
         UIView *v = nodes[i];
         if (!shown(v) || v == self.button) continue;
         if ([v isKindOfClass:UITextField.class] || [v isKindOfClass:UITextView.class]) continue;
+        if (!queueHeading && key && queueTitle(v)) queueHeading = v;
         // Some result previews use a standalone Encore row, outside UIKit
         // lists. Anchor to its own bounds so it travels with the contents.
         if (indexForUI && ![v isKindOfClass:UITableViewCell.class] &&
@@ -1167,12 +1236,14 @@ static CGFloat distanceToCenter(UIView *art, UIWindow *window) {
             // Stop the outer traversal here to avoid a second badge on its artwork container.
             if (isTrackView(v) && rowSize(v.bounds.size)) {
                 decorate(v);
+                [standalone addObject:v];
                 continue;
             }
             for (UIView *row = v.superview; row; row = row.superview) {
                 if (row.bounds.size.height > 138 || [row isKindOfClass:UIScrollView.class]) break;
                 if (row.bounds.size.width >= 160 && row.bounds.size.height >= 30) {
                     decorate(row);
+                    [standalone addObject:row];
                     break;
                 }
             }
@@ -1214,6 +1285,7 @@ static CGFloat distanceToCenter(UIView *art, UIWindow *window) {
             if (list == bar || (bar && [list isDescendantOfView:bar]) || skipRow(list)) continue;
             styleList(list);
         }
+        if (queueHeading) warmQueue(window, key, queueHeading, standalone);
     }
 }
 

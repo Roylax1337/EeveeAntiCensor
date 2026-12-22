@@ -680,6 +680,12 @@ static BOOL compatibleArtists(NSDictionary *entry, NSString *lead, NSSet *names)
     return [self alternateTitle:name compact:key ?: compact(name) artists:names primary:primary durationMS:duration];
 }
 
+- (NSURL *)prefetchForInfo:(NSDictionary *)info {
+    if (!text([info objectForKey:@"title"]).length || !array([info objectForKey:@"artists"]).count) return nil;
+    return [self lookupTitle:[info objectForKey:@"title"] artists:[info objectForKey:@"artists"]
+                 useRowNames:NO durationMS:[[info objectForKey:@"durationMS"] doubleValue]];
+}
+
 - (BOOL)rememberRow:(NSString *)spotifyID title:(NSString *)title artists:(NSArray *)artists {
     NSURL *url = [_byID objectForKey:text(spotifyID)];
     if (!url || !text(title).length || !array(artists).count || artists.count > 20) return NO;

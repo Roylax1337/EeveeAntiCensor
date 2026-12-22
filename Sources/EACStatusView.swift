@@ -149,6 +149,7 @@ private struct EACDownloadLabel: View {
 }
 
 struct EACStatusView: View {
+    @State private var prefetch = "Проверка очереди…"
     @State private var status = EACStatus(catalogCount: 0, phase: EACWaiting)
     @State private var reading = false
     @State private var detail: String?
@@ -197,6 +198,7 @@ struct EACStatusView: View {
     private func refresh() {
         guard !reading else { return }
         reading = true
+        EACReadPrefetch { prefetch = $0 }
         EACReadStatus { snapshot, message, strength in
             status = snapshot
             detail = message
@@ -281,6 +283,8 @@ struct EACStatusView: View {
                 } else {
                     SettingsLabel(title: item.label, subtitle: detail, icon: item.icon, color: item.color)
                 }
+                SettingsLabel(title: "Предзагрузка", subtitle: prefetch,
+                              icon: "text.line.first.and.arrowtriangle.forward", color: .blue)
                 EACCatalogMenu(subtitle: catalogLabel)
                 Button(action: checkCatalog) {
                     SettingsLabel(title: "Обновить каталог",

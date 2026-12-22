@@ -41,7 +41,9 @@ static NSData *preview;
 static EACSync cursor;
 static NSString *current;
 static NSURL *currentLink, *queuedLinks[EACQueueDepth];
-static NSArray<NSDictionary *> *queued, *priorQueue;
+static NSArray<NSDictionary *> *queued, *priorQueue, *visibleQueue;
+static NSCache<NSString *, NSURL *> *rowSources;
+static BOOL cacheOnlyNext;
 // Low bit reports the result of the most recent audio callback. A stale
 // callback must never keep the indicator green when rendering stops.
 static atomic_uint_fast64_t renderStamp;
@@ -196,13 +198,20 @@ static void updateLinks(BOOL queueChanged) {
     NSURL *now = lookup(current, currentInfo);
     // Availability is independent of permission to use this source.
     currentAvailable = now != nil;
-    if (current && (now || currentInfo)) displayResult(current, currentInfo, now);
+    if (current && (now || currentInfo)) {
+        // Repeated plays can arrive in an ID-only queue while the UI is asleep.
+        if (now) [rowSources setObject:now forKey:current];
+        else [rowSources removeObjectForKey:current];
+        displayResult(current, currentInfo, now);
+    }
     if (current && [excludedIDs containsObject:current]) now = nil;
     if (currentLink && ![currentLink isEqual:now]) install(nil, 0, 0, activeTag, false, false);
     currentLink = now;
     rememberExcluded(current, currentInfo);
 
     NSURL *oldNext = queuedLinks[0];
+    BOOL wasCacheOnly = cacheOnlyNext;
+    cacheOnlyNext = NO;
     NSMutableSet *reserved = [NSMutableSet set];
     if (now.lastPathComponent) [reserved addObject:now.lastPathComponent];
     NSURL *backgroundTask = nil;
@@ -211,17 +220,26 @@ static void updateLinks(BOOL queueChanged) {
         NSString *key = entry[@"id"];
         NSDictionary *info = entry[@"info"];
         queuedLinks[i] = nil;
-        if (!key || [key isEqual:current]) continue;
+        if ([key isEqual:current]) continue;
         NSURL *link = lookup(key, info);
         if (link) displayResult(key, info, link);
         rememberExcluded(key, info);
+        BOOL hint = !link;
+        if (hint) {
+            NSDictionary *row = i < visibleQueue.count ? visibleQueue[i] : nil;
+            if (!key && info && !excludedIDs.count) link = [catalog prefetchForInfo:info];
+            if (!link) link = EACQueueHint(entry, row, rowSources, excludedIDs);
+            key = key ?: row[@"id"];
+            if ([key isEqual:current]) continue;
+        }
         if (!EACReserveQueuedFile(key, link, excludedIDs, reserved)) continue;
         queuedLinks[i] = link;
+        if (!i) cacheOnlyNext = hint;
         // A skip can demote a playing download into a queue that already has
         // a prefetch. Keep only the nearest one to leave room for playback.
         if (!backgroundTask && transfers[link].task) backgroundTask = link;
     }
-    if (oldNext && ![oldNext isEqual:queuedLinks[0]]) {
+    if (oldNext && (wasCacheOnly != cacheOnlyNext || ![oldNext isEqual:queuedLinks[0]])) {
         while (atomic_flag_test_and_set(&busy)) [NSThread sleepForTimeInterval:.001];
         cursor.next = NULL;
         preview = nil;
@@ -261,6 +279,34 @@ static void updateLinks(BOOL queueChanged) {
 }
 
 static dispatch_queue_t indexing;
+// Keep only catalog-issued URLs and value snapshots from the UI. A normal
+// playlist row can enrich an ID already in the player queue, never enqueue one.
+void EACRememberSource(EACCatalog *index, NSString *key, NSURL *url) {
+    if (!work || !url || key.length != 22) return;
+    dispatch_async(work, ^{
+        if (catalog != index || [[rowSources objectForKey:key] isEqual:url]) return;
+        [rowSources setObject:url forKey:key];
+        for (NSDictionary *entry in queued) {
+            if (![entry[@"id"] isEqual:key]) continue;
+            updateLinks(NO);
+            prefetch();
+            break;
+        }
+    });
+}
+
+void EACVisibleQueue(EACCatalog *index, NSString *ownerID, NSArray<NSDictionary *> *rows) {
+    if (!work || !ownerID || rows.count > EACQueueDepth + 1) return;
+    dispatch_async(work, ^{
+        if (catalog != index || ![current isEqual:ownerID] || activeTag != atomic_load(&generation)) return;
+        NSArray *next = EACNextVisibleRows(rows, current, currentInfo[@"title"]);
+        if ([visibleQueue isEqual:next]) return;
+        visibleQueue = next;
+        updateLinks(YES);
+        prefetch();
+    });
+}
+
 static NSURLSessionDownloadTask *request(NSURL *url, NSUInteger limit, float priority, dispatch_queue_t queue,
                                          void (^done)(NSURL *, NSString *, EACRecovery)) {
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
@@ -373,7 +419,7 @@ static void prepare(NSURL *url) {
         });
         return;
     }
-    if (!isCurrent && (![url isEqual:queuedLinks[0]] || upcomingRevision != atomic_load(&queueRevision))) return;
+    if (!isCurrent && (cacheOnlyNext || ![url isEqual:queuedLinks[0]] || upcomingRevision != atomic_load(&queueRevision))) return;
     if (!sampleRate || !playing || atomic_load(&interrupted) ||
         activeOutput != atomic_load(&outputRevision)) return;
     if (!isCurrent && !EACReady() && currentLink) return;
@@ -433,7 +479,7 @@ static void prefetch(void) {
                     EACCachedAudio(folder, url.lastPathComponent) ? EACOnDisk : EACNeedsFile;
     }
     EACQueuePlan plan = EACPlanQueue(states);
-    if (plan.preview && (!preview || previewRevision != upcomingRevision)) prepare(queuedLinks[0]);
+    if (plan.preview && !cacheOnlyNext && (!preview || previewRevision != upcomingRevision)) prepare(queuedLinks[0]);
     if (plan.download < 0 || upcomingRevision != atomic_load(&queueRevision)) return;
     // Decoding above can start a repair. A retiring transfer can also be
     // promoted to current. Keep the second connection free for playback.
@@ -484,6 +530,9 @@ static void publish(EACCatalog *index) {
     [index restoreRowNames:parseJSON([NSData dataWithContentsOfURL:rowNamesFile()])];
     dispatch_async(work, ^{
         catalog = index;
+        visibleQueue = nil;
+        rowSources = [NSCache new];
+        rowSources.countLimit = 1024;
         catalogFailed = NO;
         dispatch_async(dispatch_get_main_queue(), ^{ EACDisplayCatalog(index); });
         updateLinks(NO);
@@ -754,16 +803,11 @@ static void removeExclusions(NSArray<NSString *> *keys) {
     NSSet *removed = [NSSet setWithArray:keys];
     if (![removed intersectsSet:excludedIDs]) return;
     BOOL refreshCurrent = current && [excludedIDs containsObject:current] && [removed containsObject:current];
-    BOOL refreshNext = NO;
-    for (NSDictionary *entry in queued) {
-        NSString *key = entry[@"id"];
-        if (key && [excludedIDs containsObject:key] && [removed containsObject:key]) refreshNext = YES;
-    }
     [excludedIDs minusSet:removed];
     [excludedNames removeObjectsForKeys:keys];
     [NSUserDefaults.standardUserDefaults setObject:excludedIDs.allObjects forKey:exclusionsKey];
     [NSUserDefaults.standardUserDefaults setObject:excludedNames forKey:namesKey];
-    if (!refreshCurrent && !refreshNext) return;
+    if (!refreshCurrent && !visibleQueue.count && !queued.count) return;
     updateLinks(NO);
     if (refreshCurrent && playing && !EACReady()) prepare(currentLink);
     prefetch();
@@ -903,6 +947,41 @@ static EACTransferInfo *transferInfo(EACStatus status) {
     return info;
 }
 
+// Read only when the settings page is open. Do not equate catalog hits
+// with files on disk or mix prefetch progress with the playing song.
+void EACReadPrefetch(void (^completion)(NSString *)) {
+    initialize();
+    dispatch_async(work, ^{
+        NSUInteger count = MAX(queued.count, visibleQueue.count);
+        unsigned files = 0, cached = 0, unknown = 0;
+        BOOL downloading = NO, problem = NO;
+        for (unsigned i = 0; i < EACQueueDepth; ++i) {
+            NSURL *url = queuedLinks[i];
+            if (!url) {
+                if (i < queued.count && !queued[i][@"info"] && ![excludedIDs containsObject:queued[i][@"id"] ?: @""])
+                    ++unknown;
+                continue;
+            }
+            ++files;
+            EACTransfer *transfer = transfers[url];
+            if (transfer.task) downloading = YES;
+            else if (transfer.problem) problem = YES;
+            else if (EACCachedAudio(folder, url.lastPathComponent)) ++cached;
+        }
+        NSString *summary;
+        if (atomic_load(&spotifyOnly)) summary = @"Автоподмена выключена";
+        else if (!catalog) summary = @"Ожидание каталога";
+        else if (!count) summary = @"Очередь недоступна или пуста";
+        else if (!files) summary = unknown ? @"Не хватает данных о треках" : @"Нет доступных замен в очереди";
+        else {
+            NSString *state = downloading ? @"Загрузка" : problem ? @"Ошибка загрузки" :
+                              visibleQueue.count ? @"Экран очереди" : @"Очередь Spotify";
+            summary = [NSString stringWithFormat:@"%@ · в кеше %u из %u", state, cached, files];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(summary); });
+    });
+}
+
 void EACReadStatus(void (^completion)(EACStatus, NSString *, int)) {
     EACReadPlayerStatus(^(EACStatus status, NSString *key, bool excluded, bool available, EACTransferInfo *info) {
         BOOL show = status.phase == EACDownloading || status.phase == EACDownloadFailed ||
@@ -952,6 +1031,7 @@ static void observeQueue(NSArray<NSDictionary *> *snapshot) {
         if (revision != atomic_load(&queueRevision)) return;
         upcomingRevision = revision;
         priorQueue = queued;
+        visibleQueue = nil;
         queued = EACMergeQueue(snapshot, priorQueue);
         updateLinks(YES);
         prefetch();
@@ -975,7 +1055,7 @@ void EACObserveState(id state) {
     BOOL play = !paused && key && isPlaying.boolValue && pos &&
                 isfinite(seconds) && seconds >= 0 && seconds < 86400 &&
                 (!speed || speed.doubleValue == 1);
-    NSArray *next = EACQueueSnapshot(state) ?: EACQueueSnapshot(EACField(state, @"queue"));
+    NSArray *next = EACQueueSnapshot(state);
     double now = NSProcessInfo.processInfo.systemUptime;
     @synchronized (work) {
         static NSString *last;
@@ -997,6 +1077,7 @@ void EACObserveState(id state) {
             activeTag = tag;
             BOOL switched = ![key isEqual:current];
             NSDictionary *prior = switched ? (EACQueuedInfo(queued, key) ?: EACQueuedInfo(priorQueue, key)) : currentInfo;
+            if (switched) visibleQueue = nil;
             if (switched && key) priorQueue = nil;
             NSDictionary *snapshot = EACTrackInfo(key, info, key, prior);
             BOOL relink = switched || (snapshot != currentInfo && ![currentInfo isEqual:snapshot]);
@@ -1026,6 +1107,6 @@ void EACObserveState(id state) {
 void EACQueueChanged(id queue) {
     if (NSClassFromString(@"EACProbe") || NSClassFromString(@"EACLoadIndicator")) return;
     initialize();
-    NSArray *next = EACQueueSnapshot(queue) ?: @[];
+    NSArray *next = EACQueueSnapshot(queue);
     @synchronized (work) { observeQueue(next); }
 }
