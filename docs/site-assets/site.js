@@ -4,110 +4,27 @@ function revealAnchor(){const hash=location.hash.slice(1);if(!hash)return;let ta
 window.addEventListener('hashchange',revealAnchor);revealAnchor();
 for(const img of document.querySelectorAll('.shot img')){const fail=()=>img.closest('.shot').classList.add('missing');img.addEventListener('error',fail);if(img.complete&&!img.naturalWidth)fail();}
 
-/* Yandex Metrika — EeveeAntiCensor */
-(() => {
-    const id = 115314859;
-    const key = 'eac_analytics_consent';
-
-    const read = () => {
-        try {
-            return localStorage.getItem(key);
-        } catch {
-            return null;
-        }
+/* Yandex Metrika */
+(function(m,e,t,r,i,k,a){
+    m[i]=m[i]||function(){
+        (m[i].a=m[i].a||[]).push(arguments)
     };
-
-    function startAnalytics() {
-        if (window.eacAnalyticsStarted) return;
-        window.eacAnalyticsStarted = true;
-
-        window.ym = window.ym || function () {
-            (window.ym.a = window.ym.a || []).push(arguments);
-        };
-        window.ym.l = Date.now();
-
-        const script = document.createElement('script');
-        script.async = true;
-        script.src = 'https://mc.yandex.ru/metrika/tag.js?id=' + id;
-        document.head.appendChild(script);
-
-        ym(id, 'init', {
-            ssr: true,
-            clickmap: false,
-            trackLinks: true,
-            accurateTrackBounce: true,
-            webvisor: false
-        });
+    m[i].l=1*new Date();
+    for(var j=0;j<document.scripts.length;j++){
+        if(document.scripts[j].src===r){return;}
     }
+    k=e.createElement(t);
+    a=e.getElementsByTagName(t)[0];
+    k.async=1;
+    k.src=r;
+    a.parentNode.insertBefore(k,a);
+})(window,document,'script',
+'https://mc.yandex.ru/metrika/tag.js?id=115314859','ym');
 
-    function showConsent() {
-        if (document.getElementById('eac-consent')) return;
-
-        const panel = document.createElement('section');
-        panel.id = 'eac-consent';
-        panel.style.cssText =
-            'background:#1c1c1c;color:#fff;padding:18px;' +
-            'border-radius:16px;margin:12px 0 24px';
-
-        panel.innerHTML = `
-            <strong>Аналитика сайта</strong>
-            <p style="color:#b3b3b3;font-size:14px">
-                Разрешить Яндекс Метрике собирать статистику
-                посещений и переходов по ссылкам?
-                <a href="https://yandex.ru/legal/confidential/"
-                   style="color:#1ed760">Конфиденциальность</a>
-            </p>
-        `;
-
-        for (const [label, value] of [
-            ['Разрешить', 'yes'],
-            ['Отклонить', 'no']
-        ]) {
-            const button = document.createElement('button');
-            button.textContent = label;
-            button.style.cssText =
-                'background:#303030;color:white;border:0;' +
-                'border-radius:30px;padding:12px 18px;' +
-                'margin:4px;cursor:pointer;font:inherit';
-
-            button.onclick = () => {
-                try {
-                    localStorage.setItem(key, value);
-                } catch {}
-
-                panel.remove();
-
-                if (value === 'yes') {
-                    startAnalytics();
-                } else if (window.eacAnalyticsStarted) {
-                    location.reload();
-                }
-            };
-            panel.appendChild(button);
-        }
-
-        (document.querySelector('main') ||
-            document.body).prepend(panel);
-    }
-
-    const consent = read();
-
-    if (consent === 'yes') startAnalytics();
-    if (!consent) showConsent();
-
-    const settings = document.createElement('button');
-    settings.textContent = 'Настройки аналитики';
-    settings.style.cssText =
-        'background:none;color:#b3b3b3;border:0;' +
-        'padding:12px;cursor:pointer;font:inherit';
-
-    settings.onclick = () => {
-        showConsent();
-        document.getElementById('eac-consent')
-            ?.scrollIntoView({behavior: 'smooth'});
-    };
-
-    (document.querySelector('footer') ||
-        document.querySelector('main') ||
-        document.body).appendChild(settings);
-})();
+ym(115314859,'init',{
+    ssr:true,
+    clickmap:true,
+    accurateTrackBounce:true,
+    trackLinks:true,
+    webvisor:false
+});
