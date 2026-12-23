@@ -1,0 +1,61 @@
+name: IndexNow
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["pages build and deployment"]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  submit:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Submit sitemap URLs to IndexNow
+        run: |
+          python3 <<'PY'
+          import json
+          import urllib.request
+          import xml.etree.ElementTree as ET
+
+          host = "roylax1337.github.io"
+          base = f"https://{host}/EeveeAntiCensor/"
+          key = "0dd57e90b7b3c386ba34fd78af0fc374"
+
+          with urllib.request.urlopen(base + "sitemap.xml", timeout=30) as response:
+              root = ET.fromstring(response.read())
+
+          urls = [
+              item.text.strip()
+              for item in root.findall(".//{*}loc")
+              if item.text and item.text.strip().startswith(base)
+          ]
+
+          if not urls:
+              raise RuntimeError("No URLs found in sitemap")
+
+          payload = {
+              "host": host,
+              "key": key,
+              "keyLocation": base + key + ".txt",
+              "urlList": urls
+          }
+
+          request = urllib.request.Request(
+              "https://api.indexnow.org/indexnow",
+              data=json.dumps(payload).encode("utf-8"),
+              headers={"Content-Type": "application/json; charset=utf-8"},
+              method="POST"
+          )
+
+          with urllib.request.urlopen(request, timeout=30) as response:
+              print("IndexNow HTTP status:", response.status)
+              print("Submitted URLs:", len(urls))
+              for url in urls:
+                  print(url)
+          PY
