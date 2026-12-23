@@ -4,11 +4,12 @@
 
 **Антицензура для Spotify на iOS без джейлбрейка.**
 
-Оригинальные версии треков прямо в привычном плеере.
+Автоматическая бесшовная подмена треков прямо в привычном плеере Spotify.
 
 [English overview](#english-overview)
 
 [![Скачать IPA](https://img.shields.io/badge/Скачать_IPA-Telegram-229ED9?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/EeveeAntiCensor)
+[![Скачать IPA](https://img.shields.io/badge/Скачать_IPA-4PDA-3578B8?style=for-the-badge)](https://4pda.to/forum/index.php?showtopic=697113&view=findpost&p=146580948)
 [![Релизы](https://img.shields.io/badge/GitHub-Релизы-24292f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Roylax1337/EeveeAntiCensor/releases)
 [![Поддержка](https://img.shields.io/badge/Чат-Поддержка-229ED9?style=for-the-badge)](https://t.me/EeveeAntiCensorChat)
 
@@ -23,7 +24,7 @@
 
 ## Что такое EeveeAntiCensor?
 
-EeveeAntiCensor — твик антицензуры для Spotify на iOS на базе [EeveeSpotifyReincarnated](https://github.com/SideloadLabs/EeveeSpotifyReincarnated). Он позволяет слушать песни без цензуры на iPhone: если в каталоге сообщества есть подходящая оригинальная запись, твик автоматически синхронизирует её и подменяет звук во время воспроизведения. Песня продолжается с того же момента, а управление остаётся в Spotify.
+EeveeAntiCensor — твик антицензуры для Spotify на iOS на базе [EeveeSpotify](https://github.com/SideloadLabs/EeveeSpotifyReincarnated) с автоматической бесшовной подменой цензурированных треков на оригинальные версии. Если в каталоге сообщества есть подходящая запись, твик синхронизирует её и подменяет звук прямо во время воспроизведения. Песня продолжается с того же момента, а управление остаётся в Spotify.
 
 Если подходящей записи нет или синхронизация не удалась, продолжает играть Spotify.
 
@@ -43,10 +44,10 @@ AntiCensor добавляет поиск, синхронизацию, подме
 
 ## Возможности
 
-Функции beta.17 и предыдущих версий. В beta.17 добавлены офлайн-замены; сведения об актуальных IPA — в [Telegram](https://t.me/EeveeAntiCensor).
+Функции beta.17 и предыдущих версий. В beta.17 добавлены офлайн-замены. Актуальные IPA доступны в [Telegram](https://t.me/EeveeAntiCensor) и на [4PDA](https://4pda.to/forum/index.php?showtopic=697113&view=findpost&p=146580948).
 
 <table>
-<tr><td width="50%" valign="top"><b>🎵 Автоподмена</b><p>Поиск подходящей записи и переключение на версию без цензуры.</p></td><td width="50%" valign="top"><b>🔄 Синхронизация</b><p>Продолжение песни с того же момента, в том числе после перемотки.</p></td></tr>
+<tr><td width="50%" valign="top"><b>🎵 Бесшовная автоподмена</b><p>Автоматический поиск и подмена цензурированных треков на оригинальные версии.</p></td><td width="50%" valign="top"><b>🔄 Синхронизация</b><p>Продолжение песни с того же момента, в том числе после перемотки.</p></td></tr>
 <tr><td valign="top"><b>⏩ Предзагрузка</b><p>Если Spotify передаёт очередь, твик заранее скачивает доступные замены для трёх ближайших треков.</p></td><td valign="top"><b>🎧 Привычное управление</b><p>Пауза, очередь, перемотка и экран блокировки работают через Spotify.</p></td></tr>
 <tr><td valign="top"><b>🎚 Выбор источника</b><p>Переключение между автоподменой и обычным звуком Spotify.</p></td><td valign="top"><b>📌 Исключения</b><p>Отключение подмены для отдельных песен с сохранением выбора.</p></td></tr>
 <tr><td valign="top"><b>🔴 Метки треков</b><p>Красная E помогает увидеть, для каких песен доступна замена.</p></td><td valign="top"><b>📚 Обновление каталога</b><p>Автоматическая проверка базы и ручное обновление в настройках.</p></td></tr>
@@ -71,7 +72,7 @@ AntiCensor добавляет поиск, синхронизацию, подме
 
 **Чем подписать IPA?** [Feather](https://github.com/claration/feather) — основной способ, для которого подготовлена инструкция. [ESign](https://www.enqapp.com/en/) и [Scarlet](https://github.com/DebianArch64/ScarletGuide/blob/main/scarlet/certificates-developer-login.md) — другие примеры приложений для подписи собственным сертификатом (`.p12` и `.mobileprovision`). Можно использовать и другие установщики с такой возможностью, но совместимость конкретной сборки с каждым из них не подтверждена.
 
-**Готовые IPA** — в [Telegram](https://t.me/EeveeAntiCensor). **DEB для джейлбрейка** — в [GitHub Releases](https://github.com/Roylax1337/EeveeAntiCensor/releases).
+**Готовые IPA** — в [Telegram](https://t.me/EeveeAntiCensor) и на [4PDA](https://4pda.to/forum/index.php?showtopic=697113&view=findpost&p=146580948). **DEB для джейлбрейка** — в [GitHub Releases](https://github.com/Roylax1337/EeveeAntiCensor/releases).
 
 > [!IMPORTANT]
 > Начиная с beta.17, релизные DEB предназначены для Rootless / RootHide, а не для встраивания в IPA. Функция штатных загрузок Eevee (Pixie) в них отсутствует. Обычная подмена, ручное сохранение и сохранение при прослушивании остаются доступны. Массовое сохранение замен по списку загрузок недоступно.
@@ -105,7 +106,7 @@ Feather — документированный способ установки. 
 <details>
 <summary><b>TrollStore — установка готовой IPA</b></summary>
 
-Скачайте готовую **Patched IPA** из [Telegram-канала](https://t.me/EeveeAntiCensor), откройте файл через TrollStore и подтвердите установку. Сертификат, повторная подпись и отдельный `.deb` не нужны.
+Скачайте готовую **Patched IPA** из [Telegram](https://t.me/EeveeAntiCensor) или с [4PDA](https://4pda.to/forum/index.php?showtopic=697113&view=findpost&p=146580948), откройте файл через TrollStore и подтвердите установку. Сертификат, повторная подпись и отдельный `.deb` не нужны.
 
 TrollStore подходит только для поддерживаемых версий iOS. С учётом требований EeveeAntiCensor (iOS 16.1+) это iOS 16.1–16.6.1, 16.7 RC (20H18) и 17.0. Подробнее: [TrollStore](https://github.com/opa334/TrollStore). Выбор Patched соответствует [рекомендациям базового проекта EeveeSpotify](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/blob/Master/common_issues.md).
 
@@ -283,7 +284,12 @@ EeveeAntiCensor автоматически заменяет цензуриров
 
 ### Где скачать Spotify с антицензурой для iOS?
 
-Готовые сборки и новости публикуются в [Telegram-канале EeveeAntiCensor](https://t.me/EeveeAntiCensor). В [GitHub Releases](https://github.com/Roylax1337/EeveeAntiCensor/releases) публикуются DEB для Rootless / RootHide.
+Готовые сборки EeveeAntiCensor для iPhone доступны в двух официальных источниках:
+
+- [Telegram — EeveeAntiCensor](https://t.me/EeveeAntiCensor)
+- [4PDA — EeveeAntiCensor](https://4pda.to/forum/index.php?showtopic=697113&view=findpost&p=146580948)
+
+В [GitHub Releases](https://github.com/Roylax1337/EeveeAntiCensor/releases) публикуются DEB для Rootless / RootHide.
 
 ### Почему не стоит путать красную E и обычную метку Explicit?
 
@@ -355,7 +361,7 @@ EeveeAntiCensor автоматически заменяет цензуриров
 
 **[Telegram-чат — помощь, ошибки и предложения](https://t.me/EeveeAntiCensorChat)**
 
-Все вопросы по работе твика, сообщения об ошибках и предложения отправляйте в чат проекта. [Канал](https://t.me/EeveeAntiCensor) предназначен для новостей и сборок.
+Все вопросы по работе твика, сообщения об ошибках и предложения отправляйте в чат проекта. [Telegram-канал](https://t.me/EeveeAntiCensor) предназначен для новостей и сборок. Готовые IPA также доступны в [официальном посте проекта на 4PDA](https://4pda.to/forum/index.php?showtopic=697113&view=findpost&p=146580948).
 
 Укажите версию iOS, Spotify и AntiCensor, способ установки, ссылку на проблемный трек (если применимо) и описание ошибки. Не публикуйте сертификаты, пароли и данные аккаунта.
 
@@ -363,7 +369,7 @@ EeveeAntiCensor автоматически заменяет цензуриров
 
 **EeveeAntiCensor — Spotify AntiCensor for iOS (iPhone).**
 
-EeveeAntiCensor is an iOS tweak based on EeveeSpotifyReincarnated that automatically replaces censored Spotify tracks with matching uncensored recordings from community catalogs during playback. It synchronizes the recordings and keeps playback controls in Spotify. If no suitable recording is available or synchronization fails, Spotify audio continues playing.
+EeveeAntiCensor is an iOS tweak based on EeveeSpotifyReincarnated that automatically and seamlessly replaces censored Spotify tracks with matching uncensored recordings from community catalogs during playback. It synchronizes the audio in real time and preserves Spotify's native playback controls. If no suitable recording is available or synchronization fails, Spotify audio continues playing.
 
 - Compatibility: iOS 16.1+, Spotify 9.2.2, Eevee 7.5.1 included. No jailbreak is required for prebuilt IPAs; DEB packages require the matching jailbreak.
 - Base tweak: [EeveeSpotifyReincarnated 7.5.1](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/releases/tag/7.5.1) provides playback and queue controls, custom lyrics, a 15-band equalizer, speed/pitch controls and UI customization. Eevee also supports native downloads and offline-library management through its Pixie Manager 1.4 feature, when available in the build. AntiCensor adds uncensored replacement playback and storage.
@@ -376,7 +382,9 @@ EeveeAntiCensor is an iOS tweak based on EeveeSpotifyReincarnated that automatic
 - Replacement cache: 256 MB (default), 512 MB, 1 GB, 2 GB or 4 GB. Settings show actual storage usage and saved audio-file count, plus estimated track capacity for each limit. Cached originals can be reused without downloading again; this is not a standalone Spotify offline mode.
 - Offline replacements (beta.17): save matching uncensored recordings independently of the temporary cache. With Eevee’s native-download feature (Pixie Manager 1.4), scan actually downloaded Spotify tracks and save missing replacements manually or automatically. Keep-on-playback also works for tracks not downloaded in Spotify. Spotify tracks must also be playable offline, and replacement audio must still synchronize. Rootless / RootHide DEBs do not include Eevee’s native-download feature, so bulk and automatic saving from the download list are unavailable there. Manual saving and keep-on-playback remain available.
 
-[IPA announcements and builds](https://t.me/EeveeAntiCensor) · [Tweak releases (.deb)](https://github.com/Roylax1337/EeveeAntiCensor/releases) · [Installation guide (Russian)](docs/INSTALL.md) · [Telegram support and bug reports](https://t.me/EeveeAntiCensorChat)
+**Download IPA:** [Telegram](https://t.me/EeveeAntiCensor) · [4PDA](https://4pda.to/forum/index.php?showtopic=697113&view=findpost&p=146580948)
+
+[Tweak releases (.deb)](https://github.com/Roylax1337/EeveeAntiCensor/releases) · [Installation guide (Russian)](docs/INSTALL.md) · [Telegram support and bug reports](https://t.me/EeveeAntiCensorChat)
 
 ## Разработка и источники
 
