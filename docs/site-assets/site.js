@@ -1,4 +1,5 @@
 'use strict';
-const demo = document.querySelector('[data-demo]');
-if (demo) { const toggle = demo.querySelector('button[role=switch]'); const status = demo.querySelector('[data-state]'); const label = demo.querySelector('[data-source]'); toggle.addEventListener('click', () => { const on = toggle.getAttribute('aria-checked') !== 'true'; toggle.setAttribute('aria-checked', String(on)); demo.dataset.active = String(on); status.textContent = on ? 'Подмена активна' : 'Звук Spotify'; label.textContent = on ? 'Оригинальная версия' : 'Обычная версия'; }); }
-for (const image of document.querySelectorAll('.shot img')) { const fallback = () => image.closest('.shot').classList.add('missing'); image.addEventListener('error',fallback); if(image.complete && image.naturalWidth===0) fallback(); }
+// Keep real content available without JavaScript. Open a linked settings item automatically.
+function revealAnchor(){const hash=location.hash.slice(1);if(!hash)return;let target;try{target=document.getElementById(decodeURIComponent(hash))}catch{return}if(target instanceof HTMLDetailsElement){target.open=true;target.scrollIntoView({block:'start'});}}
+window.addEventListener('hashchange',revealAnchor);revealAnchor();
+for(const img of document.querySelectorAll('.shot img')){const fail=()=>img.closest('.shot').classList.add('missing');img.addEventListener('error',fail);if(img.complete&&!img.naturalWidth)fail();}
