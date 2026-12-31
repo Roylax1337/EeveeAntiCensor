@@ -1,6 +1,7 @@
 {
   "schema": 1,
-  "revision": 3,
+  "revision": 4,
+  "statisticsHost": "eac-stats.roylax1337.workers.dev",
   "checkMinutes": 30,
   "refreshHours": 12,
   "metadata": {
