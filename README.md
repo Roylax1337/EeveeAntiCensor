@@ -74,6 +74,8 @@ AntiCensor добавляет поиск, синхронизацию, подме
 
 **Готовые IPA** — в [Telegram](https://t.me/EeveeAntiCensor) и на [4PDA](https://4pda.to/forum/index.php?showtopic=697113&view=findpost&p=146580948). **DEB для джейлбрейка** — в [GitHub Releases](https://github.com/Roylax1337/EeveeAntiCensor/releases).
 
+[**Собрать IPA или DEB в своём форке**](docs/BUILD.md#github-actions) можно через GitHub Actions прямо с телефона. Собственный Mac не нужен.
+
 > [!IMPORTANT]
 > Начиная с beta.17, релизные DEB предназначены для Rootless / RootHide, а не для встраивания в IPA. Функция штатных загрузок Eevee (Pixie) в них отсутствует. Обычная подмена, ручное сохранение и сохранение при прослушивании остаются доступны. Массовое сохранение замен по списку загрузок недоступно.
 
@@ -406,7 +408,7 @@ EeveeAntiCensor is an iOS tweak based on EeveeSpotifyReincarnated that automatic
 
 **Download IPA:** [Telegram](https://t.me/EeveeAntiCensor) · [4PDA](https://4pda.to/forum/index.php?showtopic=697113&view=findpost&p=146580948)
 
-[Tweak releases (.deb)](https://github.com/Roylax1337/EeveeAntiCensor/releases) · [Installation guide (Russian)](docs/INSTALL.md) · [Telegram support and bug reports](https://t.me/EeveeAntiCensorChat)
+[Tweak releases (.deb)](https://github.com/Roylax1337/EeveeAntiCensor/releases) · [Installation guide (Russian)](docs/INSTALL.md) · [Build in a personal fork (Russian)](docs/BUILD.md#github-actions) · [Telegram support and bug reports](https://t.me/EeveeAntiCensorChat)
 
 ## Разработка и источники
 

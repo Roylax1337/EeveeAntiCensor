@@ -140,7 +140,7 @@ if [[ "$mode" != feather ]]; then
 
     printf '%s\n' \
         "EeveeAntiCensor $(cat "$project/VERSION")" \
-        "https://github.com/Roylax1337/EeveeAntiCensor/tree/${GITHUB_SHA:-main}" \
+        "https://github.com/${GITHUB_REPOSITORY:-Roylax1337/EeveeAntiCensor}/tree/${GITHUB_SHA:-main}" \
         "https://github.com/SideloadLabs/EeveeSpotifyReincarnated/tree/$revision" \
         > "$notices/Sources.txt"
 fi
