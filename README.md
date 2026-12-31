@@ -2,7 +2,7 @@
 
 # EeveeAntiCensor — Spotify без цензуры на iPhone
 
-**Антицензура для Spotify на iOS без джейлбрейка.**
+**Антицензура для Spotify на iOS · IPA без джейлбрейка и DEB для Rootless / RootHide**
 
 Автоматическая бесшовная подмена треков прямо в привычном плеере Spotify.
 
@@ -13,7 +13,7 @@
 [![Релизы](https://img.shields.io/badge/GitHub-Релизы-24292f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Roylax1337/EeveeAntiCensor/releases)
 [![Поддержка](https://img.shields.io/badge/Чат-Поддержка-229ED9?style=for-the-badge)](https://t.me/EeveeAntiCensorChat)
 
-[![Версия](https://img.shields.io/github/v/release/Roylax1337/EeveeAntiCensor?include_prereleases&label=EeveeAntiCensor)](https://github.com/Roylax1337/EeveeAntiCensor/releases)
+[![Версия](https://img.shields.io/github/v/release/Roylax1337/EeveeAntiCensor?label=EeveeAntiCensor)](https://github.com/Roylax1337/EeveeAntiCensor/releases/latest)
 ![iOS](https://img.shields.io/badge/iOS-16.1%2B-555)
 ![Spotify](https://img.shields.io/badge/Spotify-9.2.10-1DB954)
 ![Eevee](https://img.shields.io/badge/Eevee-7.6.0-555)
@@ -27,6 +27,16 @@
 EeveeAntiCensor — твик антицензуры для Spotify на iOS на базе [EeveeSpotify](https://github.com/SideloadLabs/EeveeSpotifyReincarnated) с автоматической бесшовной подменой цензурированных треков на оригинальные версии. Если в каталоге сообщества есть подходящая запись, твик синхронизирует её и подменяет звук прямо во время воспроизведения. Песня продолжается с того же момента, а управление остаётся в Spotify.
 
 Если подходящей записи нет или синхронизация не удалась, продолжает играть Spotify.
+
+## [EeveeAntiCensor 1.0.0](https://github.com/Roylax1337/EeveeAntiCensor/releases/tag/v1.0.0)
+
+**Что нового с beta.17**
+
+- Spotify обновлён до 9.2.10, Eevee до 7.6.0. В IPA используется Pixie 1.5, ускорено автосохранение офлайн-замен.
+- Улучшено распознавание треков с изменёнными названиями. Исправлено отображение красной E при прокрутке и в мини-плеере с Liquid Glass.
+- При запуске и в настройках появилась проверка обновлений IPA со ссылкой на пост в Telegram.
+- Добавлены резервные копии каталогов и переключение между настроенными источниками аудио.
+- Добавлена аналитика.
 
 ## Возможности EeveeSpotify
 
@@ -44,8 +54,6 @@ AntiCensor добавляет поиск, синхронизацию, подме
 
 ## Возможности
 
-В исходниках [1.0.0](VERSION) есть офлайн-замены и резервные копии каталогов. Опубликованные сборки доступны в [Telegram](https://t.me/EeveeAntiCensor) и на [4PDA](https://4pda.to/forum/index.php?showtopic=697113&view=findpost&p=146580948).
-
 <table>
 <tr><td width="50%" valign="top"><b>🎵 Бесшовная автоподмена</b><p>Автоматический поиск и подмена цензурированных треков на оригинальные версии.</p></td><td width="50%" valign="top"><b>🔄 Синхронизация</b><p>Продолжение песни с того же момента, в том числе после перемотки.</p></td></tr>
 <tr><td valign="top"><b>⏩ Предзагрузка</b><p>Если Spotify передаёт очередь, твик заранее скачивает доступные замены для трёх ближайших треков.</p></td><td valign="top"><b>🎧 Привычное управление</b><p>Пауза, очередь, перемотка и экран блокировки работают через Spotify.</p></td></tr>
@@ -58,17 +66,17 @@ AntiCensor добавляет поиск, синхронизацию, подме
 
 ## Установка
 
-**Целевая версия** — Spotify 9.2.10 на iOS 16.1+ с Eevee 7.6.0. В [сборке IPA](docs/BUILD.md) используется Pixie 1.5, также доступен вариант для Spotify 9.2.2. Для готовой IPA джейлбрейк не нужен. Для DEB нужен соответствующий джейлбрейк. Конкретный установщик может требовать более новую iOS.
+**Версия 1.0.0** · iOS 16.1+ · Spotify 9.2.10 · Eevee 7.6.0. В [сборке IPA](docs/BUILD.md) используется Pixie 1.5, также доступен вариант для Spotify 9.2.2. Для готовой IPA джейлбрейк не нужен. Для DEB нужен соответствующий джейлбрейк. Конкретный установщик может требовать более новую iOS.
 
 ### Какой файл выбрать?
 
 | Ваш способ установки | Что скачать |
 | --- | --- |
 | Подпись сертификатом: Feather, ESign, Scarlet и другие | Готовая IPA с пометкой **Patched** |
-| SideStore | Готовая обычная IPA **без Patched** |
+| SideStore или AltStore | Готовая IPA с пометкой **NoPatch** |
 | [TrollStore](https://github.com/opa334/TrollStore) | Готовая IPA с пометкой **Patched** |
-| Джейлбрейк Rootless | DEB Rootless (`iphoneos-arm64`) |
-| Джейлбрейк RootHide | DEB RootHide (`iphoneos-arm64e`) |
+| Джейлбрейк Rootless | [DEB Rootless 1.0.0](https://github.com/Roylax1337/EeveeAntiCensor/releases/download/v1.0.0/com.roylax1337.eeveeanticensor_1.0.0_iphoneos-arm64.deb) (`iphoneos-arm64`) |
+| Джейлбрейк RootHide | [DEB RootHide 1.0.0](https://github.com/Roylax1337/EeveeAntiCensor/releases/download/v1.0.0/com.roylax1337.eeveeanticensor_1.0.0_iphoneos-arm64e-roothide.deb) (`iphoneos-arm64e`) |
 
 **Чем подписать IPA?** [Feather](https://github.com/claration/feather) — основной способ, для которого подготовлена инструкция. [ESign](https://www.enqapp.com/en/) и [Scarlet](https://github.com/DebianArch64/ScarletGuide/blob/main/scarlet/certificates-developer-login.md) — другие примеры приложений для подписи собственным сертификатом (`.p12` и `.mobileprovision`). Можно использовать и другие установщики с такой возможностью, но совместимость конкретной сборки с каждым из них не подтверждена.
 
@@ -77,7 +85,7 @@ AntiCensor добавляет поиск, синхронизацию, подме
 [**Собрать IPA или DEB в своём форке**](docs/BUILD.md#github-actions) можно через GitHub Actions прямо с телефона. Собственный Mac не нужен.
 
 > [!IMPORTANT]
-> Начиная с beta.17, релизные DEB предназначены для Rootless / RootHide, а не для встраивания в IPA. Функция штатных загрузок Eevee (Pixie) в них отсутствует. Обычная подмена, ручное сохранение и сохранение при прослушивании остаются доступны. Массовое сохранение замен по списку загрузок недоступно.
+> **DEB предназначены только для джейлбрейка.** В каждом пакете уже есть Eevee. Встраивание в IPA не поддерживается. В DEB доступны подмена, ручное сохранение замен и сохранение при прослушивании. Для массового сохранения по списку загрузок Spotify требуется IPA с Pixie.
 
 <details>
 <summary><b>Feather — установка готовой IPA</b></summary>
@@ -101,7 +109,7 @@ Feather — документированный способ установки. 
 <details>
 <summary><b>SideStore — установка готовой IPA</b></summary>
 
-В SideStore откройте My Apps → + и выберите обычную IPA без пометки Patched. Отдельно `.deb` не добавляется.
+В SideStore откройте My Apps → + и выберите IPA с пометкой **NoPatch**. Отдельно `.deb` не добавляется.
 
 </details>
 
@@ -117,7 +125,7 @@ TrollStore подходит только для поддерживаемых в�
 <details>
 <summary><b>Rootless / RootHide — установка DEB</b></summary>
 
-Для устройства с джейлбрейком нужны пакет для своей среды из GitHub Releases и версия Spotify, указанная в описании релиза. Текущие исходники рассчитаны на Spotify 9.2.10. Не смешивайте Rootless и RootHide и не устанавливайте отдельный Eevee поверх интегрированной сборки. [Подробности и зависимости](docs/INSTALL.md).
+Для Spotify 9.2.10 установите один пакет из таблицы через менеджер пакетов своего джейлбрейка. Если уже установлен отдельный Eevee, сначала удалите его. Файлы `.sha256` нужны только для проверки целостности. [Подробности и зависимости](docs/INSTALL.md).
 
 </details>
 
@@ -177,7 +185,7 @@ AntiCensor проверяет до трёх следующих треков и �
 
 ### Индикатор скорости загрузки
 
-Начиная с beta.14 на обложке раскрытого плеера и в настройках AntiCensor отображаются прогресс загрузки оригинала, скорость и цветные полоски. Если сервер не сообщает размер файла, вместо процента отображается скачанный объём.
+На обложке раскрытого плеера и в настройках AntiCensor отображаются прогресс загрузки оригинала, скорость и цветные полоски. Если сервер не сообщает размер файла, вместо процента отображается скачанный объём.
 
 | Индикатор | Скорость скачивания |
 | :---: | --- |
@@ -395,16 +403,16 @@ AntiCensor не меняет регион аккаунта и не снимае�
 
 EeveeAntiCensor is an iOS tweak based on EeveeSpotifyReincarnated that automatically and seamlessly replaces censored Spotify tracks with matching uncensored recordings from community catalogs during playback. It synchronizes the audio in real time and preserves Spotify's native playback controls. If no suitable recording is available or synchronization fails, Spotify audio continues playing.
 
-- Current sources target iOS 16.1+, Spotify 9.2.10 and Eevee 7.6.0. The IPA workflow also supports Spotify 9.2.2. Prebuilt IPAs run without a jailbreak. DEB packages require the matching jailbreak.
+- [Release 1.0.0](https://github.com/Roylax1337/EeveeAntiCensor/releases/tag/v1.0.0) targets iOS 16.1+, Spotify 9.2.10 and Eevee 7.6.0. The IPA workflow also supports Spotify 9.2.2. Prebuilt IPAs run without a jailbreak. DEB packages require the matching jailbreak.
 - Base tweak: [EeveeSpotifyReincarnated 7.6.0](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/releases/tag/7.6.0) provides playback and queue controls, custom lyrics, a 15-band equalizer, speed/pitch controls and UI customization. Eevee also supports native downloads and offline-library management through its Pixie Manager 1.5 feature, when available in the build. AntiCensor adds uncensored replacement playback and storage.
-- Installation: use the appropriate prebuilt IPA for your signing method (Patched for certificate-based signing (Feather is the documented method; ESign and Scarlet are alternatives whose compatibility with this build is not confirmed), regular IPA for SideStore; Patched IPA for TrollStore on supported iOS versions), or use the matching Rootless / RootHide DEB on a jailbroken device. Since beta.17, release DEBs are not intended for IPA injection.
+- Use **Patched** for certificate signing with Feather or for TrollStore on supported iOS versions. Use **NoPatch** for SideStore or AltStore. Jailbroken devices require the matching **Rootless** or **RootHide** package. DEBs already include Eevee and do not support IPA injection.
 - CarPlay: replacement audio works when playback is processed on the iPhone, including Bluetooth and CarPlay audio output. Displaying Spotify on the CarPlay screen requires a signing profile with CarPlay entitlements or a TrollStore installation retaining the required entitlements. The AntiCensor CarPlay interface has not been developed or tested. Remote Spotify Connect playback is not supported.
 - Setup: Spotify Settings → Eevee → AntiCensor. Load the catalog, enable automatic replacement, disable crossfade and use 1× playback speed.
 - Red E indicates a matching recording; green E in the mini-player indicates active replacement.
 - First playback: if the original recording is not cached, the tweak downloads the entire file before synchronization. Download time depends on connection speed, file size and the source server. Spotify continues playing while the replacement is prepared.
 - Download progress, transfer speed and colored signal bars are shown in the full player and AntiCensor settings. Error details and retry options are available when applicable.
 - Replacement cache: 256 MB (default), 512 MB, 1 GB, 2 GB or 4 GB. Settings show actual storage usage and saved audio-file count, plus estimated track capacity for each limit. Cached originals can be reused without downloading again; this is not a standalone Spotify offline mode.
-- Offline replacements (beta.17): save matching uncensored recordings independently of the temporary cache. With Eevee’s native-download feature (Pixie Manager 1.5), scan actually downloaded Spotify tracks and save missing replacements manually or automatically. Keep-on-playback also works for tracks not downloaded in Spotify. Spotify tracks must also be playable offline, and replacement audio must still synchronize. Rootless / RootHide DEBs do not include Eevee’s native-download feature, so bulk and automatic saving from the download list are unavailable there. Manual saving and keep-on-playback remain available.
+- Offline replacements are saved separately from the temporary cache. With Eevee’s native-download feature (Pixie Manager 1.5), scan actually downloaded Spotify tracks and save missing replacements manually or automatically. Keep-on-playback also works for tracks not downloaded in Spotify. Spotify tracks must also be playable offline, and replacement audio must still synchronize. Rootless / RootHide DEBs do not include Eevee’s native-download feature, so bulk and automatic saving from the download list are unavailable there. Manual saving and keep-on-playback remain available.
 
 **Download IPA:** [Telegram](https://t.me/EeveeAntiCensor) · [4PDA](https://4pda.to/forum/index.php?showtopic=697113&view=findpost&p=146580948)
 
