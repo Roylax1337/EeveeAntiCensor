@@ -278,22 +278,31 @@ private struct EACDownloadLabel: View {
     }
 }
 
+struct EACSettingsLink: View {
+    @ObservedObject private var releases = EACUpdates.shared
+
+    var body: some View {
+        SettingsLink(title: "AntiCensor",
+                     subtitle: releases.state.available.map { "Доступно обновление · \($0.version)" }
+                        ?? "Подмена звука и каталог",
+                     icon: "waveform", color: EeveeTheme.accent) {
+            EACStatusView()
+        }
+    }
+}
+
 struct EACStatusView: View {
-    @State private var prefetch = "Проверка очереди…"
+    @ObservedObject private var releases = EACUpdates.shared
     @State private var status = EACStatus(catalogCount: 0, phase: EACWaiting)
     @State private var reading = false
     @State private var detail: String?
     @State private var signal: Int32 = 0
-    private static let version = "@EAC_VERSION@"
     @State private var checkingCatalog = false
     @State private var catalogMessage: String?
     @State private var sourceStatus: String?
     @State private var nextSourceRead = Date.distantPast
     @State private var usageEnabled = EACStatisticsEnabled()
     @State private var usageHost: String?
-    @State private var checkingRelease = false
-    @State private var releaseMessage = "Релизы GitHub, включая беты"
-    @State private var available: EACRelease?
     private let updates = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
 
     private var display: (label: String, icon: String, color: Color) {
@@ -343,7 +352,6 @@ struct EACStatusView: View {
             nextSourceRead = Date().addingTimeInterval(5)
             refreshSourceStatus()
         }
-        EACReadPrefetch { prefetch = $0 }
         EACReadStatus { snapshot, message, strength in
             status = snapshot
             detail = message
@@ -368,23 +376,6 @@ struct EACStatusView: View {
                 catalogMessage = "Не удалось обновить. Повторить"
             }
             refresh()
-        }
-    }
-
-    private func checkRelease() {
-        guard !checkingRelease else { return }
-        checkingRelease = true
-        available = nil
-        EACRelease.check(installed: Self.version) { result in
-            checkingRelease = false
-            switch result {
-            case .available(let release):
-                available = release
-                releaseMessage = "Доступна версия \(release.version)"
-            case .current: releaseMessage = "Более новых релизов нет"
-            case .limited: releaseMessage = "Лимит GitHub. Повторить позже"
-            case .unavailable: releaseMessage = "Не удалось проверить. Повторить"
-            }
         }
     }
 
@@ -437,6 +428,18 @@ struct EACStatusView: View {
         let item = display
         let sourceStatus = self.sourceStatus ?? "Загрузка источников…"
         List {
+            if let release = releases.state.available {
+                Section {
+                    Link(destination: release.url) {
+                        SettingsLabel(title: "Доступно обновление",
+                                      subtitle: releases.ipa ? "IPA \(release.version) · Открыть в Telegram"
+                                                             : "\(release.version) · Открыть на GitHub",
+                                      icon: "arrow.down.circle.fill", color: EeveeTheme.accent, chevron: true)
+                    }
+                    .accessibilityHint(releases.ipa ? "Открыть пост со сборкой" : "Открыть релиз")
+                }
+            }
+
             Section(header: Text("Воспроизведение"), footer: Text(
                 "Серая E — отметка Spotify. Красная E означает, что найдена запись в каталоге. Зелёная E в мини-плеере появляется во время подмены."
             )) {
@@ -463,8 +466,6 @@ struct EACStatusView: View {
                 } else {
                     SettingsLabel(title: item.label, subtitle: detail, icon: item.icon, color: item.color)
                 }
-                SettingsLabel(title: "Предзагрузка", subtitle: prefetch,
-                              icon: "text.line.first.and.arrowtriangle.forward", color: .blue)
                 EACCatalogMenu(subtitle: catalogLabel, sourceStatus: sourceStatus)
                 Button(action: checkCatalog) {
                     SettingsLabel(title: "Обновить каталог",
@@ -484,19 +485,15 @@ struct EACStatusView: View {
             }
 
             Section(header: Text("О проекте")) {
-                Button(action: checkRelease) {
+                Button(action: releases.check) {
                     SettingsLabel(title: "Проверить обновления",
-                                  subtitle: checkingRelease ? "Проверка GitHub…" : releaseMessage,
-                                  icon: "arrow.down.circle.fill", color: EeveeTheme.accent)
+                                  subtitle: releases.state.checking
+                                    ? (releases.ipa ? "Проверка Telegram…" : "Проверка GitHub…")
+                                    : releases.state.message,
+                                  icon: "arrow.triangle.2.circlepath", color: EeveeTheme.accent)
                 }
-                .disabled(checkingRelease)
-                if let release = available, let url = release.url {
-                    Link(destination: url) {
-                        SettingsLabel(title: "Открыть релиз \(release.version)",
-                                      icon: "tag.fill", color: .orange, chevron: true)
-                    }
-                }
-                if let telegram = URL(string: "https://t.me/EeveeAntiCensor") {
+                .disabled(releases.state.checking)
+                if let telegram = URL(string: EACIPAPost.channel) {
                     Link(destination: telegram) {
                         SettingsLabel(title: "Telegram", subtitle: "Сборки и новости",
                                       icon: "paperplane.fill", color: .blue, chevron: true)
@@ -512,7 +509,7 @@ struct EACStatusView: View {
                 }
                 if let repository = URL(string: EACRelease.repository) {
                     Link(destination: repository) {
-                        SettingsLabel(title: "EeveeAntiCensor на GitHub", subtitle: "Версия \(Self.version)",
+                        SettingsLabel(title: "EeveeAntiCensor на GitHub", subtitle: "Версия \(releases.installed)",
                                       icon: "arrow.up.right.square",
                                       color: EeveeTheme.accent, chevron: true)
                     }

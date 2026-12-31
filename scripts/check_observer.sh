@@ -45,7 +45,6 @@ func checkObserver(_ state: AnyObject, _ queue: AnyObject) {
     EACSetReplacementEnabled(EACReplacementEnabled())
     EACObserveState(state)
     EACQueueChanged(queue)
-    EACReadPrefetch { (summary: String) in _ = summary }
     EACReadOffline { (snapshot: EACOfflineStatus, message: String, sid: String?) in
         let _: Bool = snapshot.available && snapshot.enabled && snapshot.library && !snapshot.running
         let _: UInt32 = snapshot.revision
@@ -87,7 +86,7 @@ swiftc "${flags[@]}" -typecheck -I "$c/EACBridge" -I "$c/include" \
     "$src/Lyrics/Models/Headers/SPTPlayerTrack.swift" "$src/Shared/Models/Headers/SPTURL.swift"
 view="$src/Settings/Views/EACStatusView.swift"
 updates="$src/Settings/Views/EACUpdates.swift"
-grep -q 'EACStatusView()' "$src/Settings/Views/EeveeSettingsView.swift"
+grep -q 'EACSettingsLink()' "$src/Settings/Views/EeveeSettingsView.swift"
 # Exercise the same Eevee controls as the settings page, without loading
 # the app's preferences or the rest of the navigation stack.
 cat > "$out/Style.swift" <<'SWIFT'

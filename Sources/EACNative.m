@@ -1283,41 +1283,6 @@ static EACTransferInfo *transferInfo(EACStatus status) {
     return info;
 }
 
-// Read only when the settings page is open. Do not equate catalog hits
-// with files on disk or mix prefetch progress with the playing song.
-void EACReadPrefetch(void (^completion)(NSString *)) {
-    initialize();
-    dispatch_async(work, ^{
-        NSUInteger count = MAX(queued.count, visibleQueue.count);
-        unsigned files = 0, cached = 0, unknown = 0;
-        BOOL downloading = NO, problem = NO;
-        for (unsigned i = 0; i < EACQueueDepth; ++i) {
-            NSURL *url = queuedLinks[i];
-            if (!url) {
-                if (i < queued.count && !queued[i][@"info"] && ![excludedIDs containsObject:queued[i][@"id"] ?: @""])
-                    ++unknown;
-                continue;
-            }
-            ++files;
-            EACTransfer *transfer = transfers[url];
-            if (transfer.task) downloading = YES;
-            else if (transfer.problem) problem = YES;
-            else if (EACLocalAudio(folder, EACSavedDirectory(), url.lastPathComponent)) ++cached;
-        }
-        NSString *summary;
-        if (atomic_load(&spotifyOnly)) summary = @"Автоподмена выключена";
-        else if (!catalog) summary = @"Ожидание каталога";
-        else if (!count) summary = @"Очередь недоступна или пуста";
-        else if (!files) summary = unknown ? @"Не хватает данных о треках" : @"Нет доступных замен в очереди";
-        else {
-            NSString *state = downloading ? @"Загрузка" : problem ? @"Ошибка загрузки" :
-                              visibleQueue.count ? @"Экран очереди" : @"Очередь Spotify";
-            summary = [NSString stringWithFormat:@"%@ · в кеше %u из %u", state, cached, files];
-        }
-        dispatch_async(dispatch_get_main_queue(), ^{ completion(summary); });
-    });
-}
-
 void EACReadStatus(void (^completion)(EACStatus, NSString *, int)) {
     EACReadPlayerStatus(^(EACStatus status, NSString *key, bool excluded, bool available, EACTransferInfo *info) {
         BOOL show = status.phase == EACDownloading || status.phase == EACDownloadFailed ||

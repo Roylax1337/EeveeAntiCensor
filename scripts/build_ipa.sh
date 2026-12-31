@@ -89,7 +89,7 @@ add_pixie() {
     local base="$2"
     local injected="$WORK/${variant}-EeveeSpotify.dylib"
 
-    local target="$OUTPUT/${variant}_EeveeAntiCensor-${VERSION}_Pixie.ipa"
+    local target="$OUTPUT/${variant}_EeveeAntiCensor-${VERSION}.ipa"
 
     # Preserve the library prepared by Cyan.
     unzip -p "$base" \

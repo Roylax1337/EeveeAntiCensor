@@ -117,19 +117,18 @@ def stage(root, native=False):
     startup = root / "Sources/EeveeSpotify/Tweak.x.swift"
     replace(startup, "import EeveeSpotifyC", "import EeveeSpotifyC\nimport EACBridge")
     shutil.copyfile(ROOT / "Sources/EACRows.x.swift", startup.with_name("EACRows.x.swift"))
+    launch = "" if native else "\n        DispatchQueue.main.async { EACUpdates.shared.checkOnLaunch() }"
     replace(startup, "        activateLiquidGlass()",
-            "        activateLiquidGlass()\n        EACRowsGroup().activate()\n        EACStartUI()")
+            "        activateLiquidGlass()\n        EACRowsGroup().activate()\n        EACStartUI()" + launch)
     settings = root / "Sources/EeveeSpotify/Settings/Views"
     for name in ("EACStatusView.swift", "EACUpdates.swift"):
         shutil.copyfile(ROOT / "Sources" / name, settings / name)
-    replace(settings / "EACStatusView.swift", "@EAC_VERSION@", version())
+    replace(settings / "EACUpdates.swift", "@EAC_VERSION@", version())
+    replace(settings / "EACUpdates.swift", "@EAC_PACKAGE@", "deb" if native else "ipa")
     replace(c / "EAC/EACNative.m", "@EAC_VERSION@", version())
     marker = "            Section {\n                Button {\n                    isPresentingDevNoteSheet = true"
     replace(settings / "EeveeSettingsView.swift", marker, '''            Section {
-                SettingsLink(title: "AntiCensor", subtitle: "Подмена звука и каталог",
-                             icon: "waveform", color: EeveeTheme.accent) {
-                    EACStatusView()
-                }
+                EACSettingsLink()
             }
 
 ''' + marker)
