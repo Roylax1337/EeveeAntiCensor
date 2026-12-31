@@ -358,12 +358,6 @@ static NSCharacterSet *rowControls(void) {
     _rowTitles = [NSMutableDictionary new];
     _learned = [NSMutableDictionary new];
     _observedIDs = [NSMutableDictionary new];
-    // Spotify displays Хата. Both the source title and spotify_title in
-    // Add-ons say Трэп Хата. Only seed the verified pair, never a URL.
-    NSString *sid = @"18PfjGbeWbadWdC7djNxgM";
-    if ([[[_byID objectForKey:sid] lastPathComponent] isEqual:@"30212997"]) {
-        [self rememberRow:sid title:@"Хата" artists:@[@"Yanix", @"ATL"]];
-    }
     // Beta 1 stored only IDs. Recover display names from verified pairs
     // without reading the mutable, main-thread-only row index.
     NSMutableDictionary *displayNames = [NSMutableDictionary dictionary];
@@ -388,6 +382,22 @@ static NSCharacterSet *rowControls(void) {
             [displayNames setObject:@{@"title":title, @"artist":[names componentsJoinedByString:@", "]} forKey:key];
         }
         [self rememberRow:key title:[pair objectForKey:@"spotify_title"] artists:[pair objectForKey:@"artists"]];
+    }
+    // A saved row can have only the new Spotify title while both catalog
+    // titles still use the old one. Seed these display names before playback
+    // only while the exact reviewed ID pair is present and unambiguous.
+    for (NSDictionary *alias in @[
+        @{@"sid":@"18PfjGbeWbadWdC7djNxgM", @"source":@"30212997",
+          @"title":@"Хата", @"artists":@[@"Yanix", @"ATL"]},
+        @{@"sid":@"4FC3B2ogUmH7TJVo9gHNZC", @"source":@"123382745",
+          @"title":@"В этой оу е", @"artists":@[@"СЕРЕГА ПИРАТ"]}
+    ]) {
+        NSString *sid = [alias objectForKey:@"sid"];
+        if (![[[_byID objectForKey:sid] lastPathComponent] isEqual:[alias objectForKey:@"source"]]) continue;
+        NSString *title = [alias objectForKey:@"title"];
+        NSArray *names = [alias objectForKey:@"artists"];
+        [self rememberRow:sid title:title artists:names];
+        [displayNames setObject:@{@"title":title, @"artist":[names componentsJoinedByString:@", "]} forKey:sid];
     }
     // A verified alias can veto an incompatible text match but must never
     // authorize a replacement for a different ID. UI additions stay private.

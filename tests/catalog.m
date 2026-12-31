@@ -74,6 +74,34 @@ static void checkReviewedVersions(void) {
     assert([c matchRow:nil lines:@[@"Song - Remix • Artist"]]);
 }
 
+static void checkRenamedTrack(void) {
+    NSString *sid = @"4FC3B2ogUmH7TJVo9gHNZC", *key = @"123382745";
+    NSArray *rows = @[row(key, @"в этои траве", @"серега пират"), row(@"2", @"Песня", @"Артист")];
+    NSDictionary *pair = @{@"spotify_id":sid, @"yandex_id":key, @"status":@"verified_review",
+                           @"spotify_title":@"в этой траве", @"artists":@[@"серега пират"]};
+    EACCatalog *c = [[EACCatalog alloc] initWithRows:rows matches:@[pair]];
+    // Liked Songs on a fresh install: no URI, prior playback or saved names.
+    NSArray *saved = @[@"В этой оу е", @"СЕРЕГА ПИРАТ"];
+    NSURL *result = [c matchRow:nil lines:saved];
+    assert([result.lastPathComponent isEqual:key]);
+    assert(([[c matchRow:nil lines:@[@"В этой оу е", @"\ufffc E\u202fСерёга Пират"]] isEqual:result]));
+    assert([[c matchRow:nil lines:@[@"В этой оу е, Explicit, СЕРЕГА ПИРАТ"]] isEqual:result]);
+    assert([[c matchRow:nil lines:@[@"В этой траве • Серега Пират"]] isEqual:result]);
+    assert([[c matchRow:sid lines:@[]] isEqual:result]);
+    assert((![c matchRow:nil lines:@[@"В этой оу е", @"Другой"]]));
+    assert((![c matchRow:nil lines:@[@"В этой оу е - Remix", @"СЕРЕГА ПИРАТ"]]));
+    assert(![c matchRow:nil lines:@[@"В этой оу е"]]);
+    assert(![c matchRow:unknown lines:saved]);
+    assert(![c lookup:unknown title:saved.firstObject artists:@[saved.lastObject]]);
+    assert(![c rememberRow:sid title:saved.firstObject artists:@[saved.lastObject]]);
+    assert(!c.savedRowNames.count);
+    for (NSArray *pairs in @[@[], @[@{@"spotify_id":sid, @"yandex_id":@"2", @"status":@"verified_review"}],
+                              @[pair, @{@"spotify_id":sid, @"yandex_id":key, @"status":@"Не совпадает"}]]) {
+        EACCatalog *other = [[EACCatalog alloc] initWithRows:rows matches:pairs];
+        assert(![other matchRow:nil lines:saved]);
+    }
+}
+
 static void checkTrackRow(void) {
     NSString *sid = @"18PfjGbeWbadWdC7djNxgM";
     EACCatalog *catalog = [[EACCatalog alloc] initWithRows:@[row(@"30212997", @"трэп хата", @"yanix")]
@@ -424,6 +452,7 @@ int main(void) {
         checkReleaseRows();
         checkReviewedVersions();
         checkTrackRow();
+        checkRenamedTrack();
         checkLearnedNames();
         checkFeed();
         checkAlbumTracks();

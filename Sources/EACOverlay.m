@@ -141,8 +141,12 @@ static void setLine(UIView *view, NSAttributedString *line) {
 // replace a positively identified E, preserving the other attachments.
 static NSRange inlineSlot(NSAttributedString *source) {
     NSString *text = source.string;
-    NSUInteger insertion = 0;
-    for (NSUInteger i = 0; i < MIN(text.length, 16u); ++i) {
+    // A compact row may expose title and credit in a single two-line label.
+    NSRange newline = [text rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet];
+    NSUInteger start = newline.location != NSNotFound && NSMaxRange(newline) < text.length ? NSMaxRange(newline) : 0;
+    if (start && [text characterAtIndex:start] == '\n' && start + 1 < text.length) ++start;
+    NSUInteger insertion = start;
+    for (NSUInteger i = start; i < MIN(text.length, start + 16); ++i) {
         unichar c = [text characterAtIndex:i];
         if ([NSCharacterSet.whitespaceCharacterSet characterIsMember:c] ||
             c == 0x200e || c == 0x200f || c == 0x200b) continue;
@@ -269,7 +273,8 @@ static NSRange inlineSlot(NSAttributedString *source) {
         icon.bounds = CGRectMake(0, round(font.capHeight/2-7), 14, 14);
         NSMutableAttributedString *part = [[NSAttributedString attributedStringWithAttachment:icon] mutableCopy];
         [part addAttribute:NSKernAttributeName value:@3 range:NSMakeRange(0, 1)];
-        id paragraph = [source attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL];
+        id paragraph = [source attribute:NSParagraphStyleAttributeName atIndex:MIN(prefix.location, source.length-1)
+                          effectiveRange:NULL];
         if (paragraph) [part addAttribute:NSParagraphStyleAttributeName value:paragraph range:NSMakeRange(0, 1)];
         [line replaceCharactersInRange:prefix withAttributedString:part];
     }
@@ -351,15 +356,24 @@ static NSString *labelText(UIView *v) {
     return stringValue(text) ?: stringValue(v.accessibilityLabel);
 }
 
+static NSString *trackKey(id uri) {
+    return EACRowID(stringValue(uri) ?: stringValue(property(uri, @"absoluteString")));
+}
+
 static NSString *modelID(id model) {
     if (!model) return nil;
-    id uri = stringValue(model) ?: property(model, @"URI") ?: property(model, @"uri")
-        ?: property(model, @"trackURI") ?: property(model, @"trackUri");
-    NSString *sid = EACRowID(stringValue(uri) ?: stringValue(property(uri, @"absoluteString")));
+    id uri = stringValue(model) ?: property(model, @"URI") ?: property(model, @"uri");
+    NSString *sid = trackKey(uri);
     if (sid) return sid;
+    // A container URI (playlist/album) must not hide an explicit track URI.
+    id trackURI = property(model, @"trackURI") ?: property(model, @"trackUri");
+    if (trackURI) {
+        sid = trackKey(trackURI);
+        if (sid) return sid;
+    }
     // Accept bare IDs only for track-specific getters, never generic item IDs.
     NSString *key = stringValue(property(model, @"trackIdentifier")) ?: stringValue(property(model, @"trackID"))
-        ?: stringValue(property(model, @"trackId")) ?: stringValue(property(uri, @"spt_trackIdentifier"));
+        ?: stringValue(property(model, @"trackId")) ?: stringValue(property(trackURI ?: uri, @"spt_trackIdentifier"));
     return key.length == 22 ? EACRowID([@"spotify:track:" stringByAppendingString:key]) : EACRowID(key);
 }
 
@@ -553,13 +567,29 @@ static BOOL isTrackView(UIView *v) {
     return named(v, "TrackRowView") || named(v, "TrackCell") || named(v, "QueueCell");
 }
 
+// Encore can wrap the actual UILabel, with pin/download attachments in
+// the parent only. Match the same text, not an arbitrary label in the row.
+static BOOL backingLabel(UIView *child, UIView *wrapper, NSString *line) {
+    if (!wrapper || wrapper == child ||
+        !([child isKindOfClass:UILabel.class] ||
+          ([child isKindOfClass:UITextView.class] && !((UITextView *)child).editable)) ||
+        ![child isDescendantOfView:wrapper]) return NO;
+    NSString *outer = labelText(wrapper);
+    if ([line isEqual:outer]) return YES;
+    NSCharacterSet *icons = [NSCharacterSet characterSetWithCharactersInString:@" \u00a0\u202f\u200b\u200e\u200f\ufffc"];
+    NSString *inner = [line stringByTrimmingCharactersInSet:icons];
+    return inner.length && [inner isEqual:[outer stringByTrimmingCharactersInSet:icons]];
+}
+
 static BOOL explicitGlyph(UIView *v) {
     CGSize size = v.bounds.size;
     // A replacement UIImage can lose Spotify's accessibility label. Treat
     // the same icon as explicit only while our exact image is still there.
     EACGlyphStyle *style = objc_getAssociatedObject(v, &originalLineKey);
     if (style.standalone && [style installed]) return YES;
-    return size.width >= 7 && size.width <= 24 && size.height >= 8 && size.height <= 24 &&
+    if (size.width < 7 || size.width > 24 || size.height < 8 || size.height > 24) return NO;
+    NSString *imageName = [v isKindOfClass:UIImageView.class] ? ((UIImageView *)v).image.accessibilityLabel.lowercaseString : nil;
+    return [imageName isEqual:@"e"] || [imageName isEqual:@"explicit"] ||
         (named(v, "Explicit") || [v.accessibilityIdentifier.lowercaseString containsString:@"explicit"] ||
          [v.accessibilityLabel.lowercaseString isEqual:@"explicit"] || [v.accessibilityLabel isEqual:@"E"] ||
          [labelText(v) isEqual:@"E"]);
@@ -603,8 +633,7 @@ static void attachMarker(EACRowState *state, UIView *cell, UIView *anchor, CGRec
     UIView *content = rowCanvas(cell);
     while (host && host != content && host != cell) {
         CGRect local = [content convertRect:frame toView:host];
-        if (CGRectContainsRect(host.bounds, local) ||
-            (host == anchor && !host.clipsToBounds && ![host isKindOfClass:UIScrollView.class])) break;
+        if (CGRectContainsRect(host.bounds, local)) break;
         host = host.superview;
     }
     if (!host || host == cell) host = content;
@@ -614,6 +643,28 @@ static void attachMarker(EACRowState *state, UIView *cell, UIView *anchor, CGRec
     state.referenceFrame = [anchor convertRect:anchor.bounds toView:host];
     place(state.marker, host, local);
     if (host.subviews.lastObject != state.marker) [host bringSubviewToFront:state.marker];
+}
+
+// An opaque Encore label cannot accept an attachment. Use only a free
+// leading slot on its own line, never the end of the title or a download icon.
+static CGRect leadingSlot(UIView *label, CGRect line, UIView *canvas, NSArray<UIView *> *views) {
+    if (!label || CGRectIsEmpty(line)) return CGRectZero;
+    CGFloat end = floor(CGRectGetMinX(line));
+    CGFloat y = round(CGRectGetMidY(line));
+    CGFloat start = MAX(ceil(CGRectGetMinX(canvas.bounds)), end - 17);
+    if (end - start < 12) return CGRectZero;
+    for (NSUInteger i = 0; i < views.count && i < 96; ++i) {
+        UIView *v = views[i];
+        if (v == label || v == canvas || !shown(v) || CGRectIsEmpty(v.bounds) ||
+            [label isDescendantOfView:v] || [v isDescendantOfView:label]) continue;
+        CGRect f = [v convertRect:v.bounds toView:canvas];
+        if (CGRectGetMaxY(f) <= y-7 || CGRectGetMinY(f) >= y+7 ||
+            CGRectGetMinX(f) >= end || CGRectGetMaxX(f) <= start) continue;
+        start = ceil(CGRectGetMaxX(f));
+        if (end - start < 12) return CGRectZero;
+    }
+    CGFloat side = MIN(14, end-start);
+    return CGRectMake(start, floor(y-side/2), side, side);
 }
 
 static void updateRow(UIView *cell) {
@@ -688,20 +739,28 @@ static void updateRow(UIView *cell) {
             rank = frame;
             continue;
         }
+        // Ignore small icon-only labels, including the playing equalizer.
+        if (frame.size.width <= 24 &&
+            [line rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet].location == NSNotFound) continue;
+        if (backingLabel(v, titleLabel, line)) {
+            titleLabel = v;
+            first = frame;
+            continue;
+        }
         if (!lines.count) {
             first = frame;
             titleLabel = v;
         }
+        // The playing indicator indents the title while the artist stays put.
         else if (!subtitle && CGRectGetMidY(frame) > CGRectGetMidY(first)+6 &&
-                 CGRectGetMinX(frame) >= CGRectGetMinX(first)-4 &&
+                 CGRectGetMinX(frame) >= CGRectGetMinX(first)-36 &&
                  CGRectGetMinX(frame) < CGRectGetMinX(first)+72) {
             second = frame;
             subtitle = v;
             if (!glyph && EACExplicitPrefix(line))
                 explicit = CGRectMake(CGRectGetMinX(frame), CGRectGetMidY(frame)-7, 14, 14);
         }
-        if (subtitle && v != subtitle && [v isKindOfClass:UILabel.class] && [v isDescendantOfView:subtitle] &&
-            [line isEqual:labelText(subtitle)]) {
+        if (backingLabel(v, subtitle, line)) {
             subtitle = v;
             second = frame;
             continue;
@@ -709,20 +768,6 @@ static void updateRow(UIView *cell) {
         if (v == subtitle || ![lines containsObject:line]) [lines addObject:line];
     }
     NSString *detail = labelText(subtitle);
-    if (!detail && lines.count > 1 && !CGRectIsEmpty(first)) {
-        // The playing indicator may indent the first line but not the count.
-        for (UIView *v in labels) {
-            CGRect frame = [v convertRect:v.bounds toView:canvas];
-            if (CGRectGetMidY(frame) <= CGRectGetMidY(first)+6 ||
-                fabs(CGRectGetMinX(frame)-CGRectGetMinX(first)) > 36) continue;
-            NSString *line = labelText(v);
-            if (!EACAlbumSubtitle(line) && !EACPlayCount(line)) continue;
-            subtitle = v;
-            detail = line;
-            second = frame;
-            break;
-        }
-    }
     NSString *albumArtist = EACAlbumSubtitle(detail);
     BOOL ranked = !CGRectIsEmpty(rank);
     BOOL popular = NO;
@@ -835,34 +880,29 @@ static void updateRow(UIView *cell) {
         state.matched = YES;
     if (!state.matched) { [state clear]; return; }
 
-    // Prefer Spotify's actual glyph, then a text attachment in the subtitle.
-    // A custom-drawn row may only offer a pre-existing, verified free slot.
-    if (glyph && [state style:glyph inline:NO]) {
+    // Prefer the actual Spotify E. Otherwise prefix the artist, keeping
+    // download and pin icons in front. Single-line layouts prefix the title.
+    if (glyph ? [state style:glyph inline:NO] :
+        ((second.size.width >= 32 || !CGRectIsEmpty(explicit)) && [state style:subtitle inline:YES])) {
         [state.marker removeFromSuperview];
         state.referenceNode = nil;
         return;
     }
-    if (!glyph && second.size.width >= 32 && [state style:subtitle inline:YES]) {
-        [state.marker removeFromSuperview];
-        state.referenceNode = nil;
-        return;
-    }
+    UIView *anchor = glyph ?: subtitle;
     CGRect frame = CGRectZero;
-    UIView *anchor = titleLabel;
     if (!CGRectIsEmpty(explicit)) {
         frame = glyphFrame(explicit, canvas.bounds);
-        anchor = glyph ?: subtitle;
-    } else if (subtitle && CGRectGetMinX(second)-CGRectGetMinX(first) >= 17) {
-        frame = CGRectMake(CGRectGetMinX(second)-17, CGRectGetMidY(second)-7, 14, 14);
-        anchor = subtitle;
-    } else if (!CGRectIsEmpty(first) && CGRectGetMinX(first) >= MAX(CGRectGetMaxX(rank), CGRectGetMaxX(art))+17) {
-        frame = CGRectMake(CGRectGetMinX(first)-17, CGRectGetMidY(first)-7, 14, 14);
-    } else if (!CGRectIsEmpty(first) && CGRectGetMaxX(first)+56 <= width) {
-        frame = CGRectMake(CGRectGetMaxX(first)+4, CGRectGetMidY(first)-7, 14, 14);
-    } else if (first.size.width >= 48 && [state style:titleLabel inline:YES]) {
-        [state.marker removeFromSuperview];
-        state.referenceNode = nil;
-        return;
+    } else {
+        frame = leadingSlot(subtitle, second, canvas, views);
+        if (CGRectIsEmpty(frame)) {
+            if (first.size.width >= 32 && [state style:titleLabel inline:YES]) {
+                [state.marker removeFromSuperview];
+                state.referenceNode = nil;
+                return;
+            }
+            anchor = titleLabel;
+            frame = leadingSlot(titleLabel, first, canvas, views);
+        }
     }
     if (CGRectIsEmpty(frame) || !CGRectContainsRect(canvas.bounds, frame)) {
         [state clear];
